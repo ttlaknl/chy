@@ -23,6 +23,7 @@ public class PromoAndLeadService {
     private final PromotionMaterialRepository materialRepo;
     private final ChannelVisitLogRepository visitRepo;
     private final LeadRecordRepository leadRepo;
+    private final ChannelRepository channelRepo;
     private final CommercialSettlementRepository commercialSettlementRepo;
     private final CatalogAndPolicyService policyService;
     private final GmCryptoService gmCryptoService;
@@ -31,6 +32,7 @@ public class PromoAndLeadService {
     public PromoAndLeadService(PromotionMaterialRepository materialRepo,
                                ChannelVisitLogRepository visitRepo,
                                LeadRecordRepository leadRepo,
+                               ChannelRepository channelRepo,
                                CommercialSettlementRepository commercialSettlementRepo,
                                CatalogAndPolicyService policyService,
                                GmCryptoService gmCryptoService,
@@ -38,6 +40,7 @@ public class PromoAndLeadService {
         this.materialRepo = materialRepo;
         this.visitRepo = visitRepo;
         this.leadRepo = leadRepo;
+        this.channelRepo = channelRepo;
         this.commercialSettlementRepo = commercialSettlementRepo;
         this.policyService = policyService;
         this.gmCryptoService = gmCryptoService;
@@ -62,8 +65,10 @@ public class PromoAndLeadService {
         req.setShortCode(code);
         req.setTenantId(TenantContext.get().tenantId());
         if (req.getOrgId() == null) req.setOrgId(TenantContext.get().orgId());
-        if (req.getSiteId() == null) req.setSiteId("SITE-01");
-        if (req.getChannelId() == null) req.setChannelId("CH001");
+        if (req.getSiteId() == null) req.setSiteId(TenantContext.get().siteId());
+        if (req.getChannelId() == null || req.getChannelId().isBlank()) {
+            throw new BusinessException("CHANNEL_REQUIRED", "渠道ID不能为空");
+        }
         req.setPromoterRole(role);
         req.setCommissionEligible(eligible);
         req.setStatus("ACTIVE");
@@ -74,9 +79,6 @@ public class PromoAndLeadService {
         return saved;
     }
 
-    /**
-     * 冻结/作废物料：禁止物理删除，冻结后客户扫码仍可正常进入服务申请，但自动剥离分润结算资格 (CON-36 / AC-27)。
-     */
     @Transactional
     public PromotionMaterial freezeMaterial(String materialId) {
         PromotionMaterial m = materialRepo.findById(materialId)
@@ -150,7 +152,6 @@ public class PromoAndLeadService {
         if (existingOpt.isPresent()) {
             LeadRecord existing = existingOpt.get();
             boolean inWindow = existing.getAttributionExpireAt() != null && existing.getAttributionExpireAt().isAfter(now);
-            // 院中陪护转化线索受保护，不被外部推广码覆盖 (FR-05.2)
             if ("INPATIENT_CONVERSION".equalsIgnoreCase(existing.getSourceType())) {
                 auditService.log(m.getTenantId(), "PUBLIC", "PROMO_ATTRIBUTION", "PROTECTED_INPATIENT_LEAD",
                         "Preserved INPATIENT_CONVERSION lead=" + existing.getId(), "SUCCESS");
@@ -200,9 +201,14 @@ public class PromoAndLeadService {
         List<PromotionMaterial> materials = materialRepo.findByTenantId(tenantId);
         List<LeadRecord> leads = leadRepo.findByTenantId(tenantId);
         List<CommercialSettlement> commercial = commercialSettlementRepo.findByTenantId(tenantId);
+        Map<String, BigDecimal> channelRates = new HashMap<>();
+        for (Channel ch : channelRepo.findByTenantId(tenantId)) {
+            channelRates.put(ch.getId(), ch.getCommissionRate() == null ? BigDecimal.ZERO : ch.getCommissionRate());
+        }
 
         long totalPv = materials.stream().mapToLong(m -> m.getPvCount() == null ? 0 : m.getPvCount()).sum();
         long totalUv = materials.stream().mapToLong(m -> m.getUvCount() == null ? 0 : m.getUvCount()).sum();
+        long totalContracted = leads.stream().filter(l -> "CONTRACTED".equalsIgnoreCase(l.getStage())).count();
         BigDecimal totalMargin = commercial.stream()
                 .map(c -> c.getDistributableMargin() == null ? BigDecimal.ZERO : c.getDistributableMargin())
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -211,9 +217,12 @@ public class PromoAndLeadService {
         for (PromotionMaterial m : materials) {
             long matLeads = leads.stream().filter(l -> m.getMaterialId().equals(l.getSourceMaterialId())).count();
             long contracted = leads.stream().filter(l -> m.getMaterialId().equals(l.getSourceMaterialId()) && "CONTRACTED".equalsIgnoreCase(l.getStage())).count();
-            BigDecimal estCommission = Boolean.TRUE.equals(m.getCommissionEligible())
-                    ? BigDecimal.valueOf(contracted * 120.0).setScale(2, RoundingMode.HALF_UP)
-                    : BigDecimal.ZERO;
+            BigDecimal estCommission = BigDecimal.ZERO;
+            if (Boolean.TRUE.equals(m.getCommissionEligible()) && totalContracted > 0 && contracted > 0) {
+                BigDecimal rate = channelRates.getOrDefault(m.getChannelId(), BigDecimal.ZERO);
+                BigDecimal share = BigDecimal.valueOf(contracted).divide(BigDecimal.valueOf(totalContracted), 4, RoundingMode.HALF_UP);
+                estCommission = totalMargin.multiply(share).multiply(rate).setScale(2, RoundingMode.HALF_UP);
+            }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("materialId", m.getMaterialId());
             row.put("shortCode", m.getShortCode());
@@ -229,14 +238,50 @@ public class PromoAndLeadService {
             byMaterial.add(row);
         }
 
-        return Map.of(
-                "totalPv", totalPv,
-                "totalUv", totalUv,
-                "totalLeads", leads.size(),
-                "assessedLeads", leads.stream().filter(l -> List.of("ASSESSING", "CONTRACTED").contains(l.getStage())).count(),
-                "contractedLeads", leads.stream().filter(l -> "CONTRACTED".equalsIgnoreCase(l.getStage())).count(),
-                "distributableMargin", totalMargin,
-                "materials", byMaterial
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalPv", totalPv);
+        result.put("totalUv", totalUv);
+        result.put("totalLeads", leads.size());
+        result.put("assessedLeads", leads.stream().filter(l -> List.of("ASSESSING", "CONTRACTED").contains(l.getStage())).count());
+        result.put("contractedLeads", totalContracted);
+        result.put("distributableMargin", totalMargin);
+        result.put("materials", byMaterial);
+        result.put("byChannel", aggregateDimension(byMaterial, materials, m -> m.getChannelId(), "channelId"));
+        result.put("byOrg", aggregateDimension(byMaterial, materials, m -> m.getOrgId(), "orgId"));
+        result.put("bySite", aggregateDimension(byMaterial, materials, m -> m.getSiteId(), "siteId"));
+        result.put("byPromoter", aggregateDimension(byMaterial, materials, m -> m.getPromoterName(), "promoterName"));
+        return result;
+    }
+
+    private List<Map<String, Object>> aggregateDimension(
+            List<Map<String, Object>> byMaterial,
+            List<PromotionMaterial> materials,
+            java.util.function.Function<PromotionMaterial, String> keyFn,
+            String dimKey) {
+        Map<String, PromotionMaterial> matMap = new HashMap<>();
+        for (PromotionMaterial m : materials) matMap.put(m.getMaterialId(), m);
+        Map<String, Map<String, Object>> agg = new LinkedHashMap<>();
+        for (Map<String, Object> row : byMaterial) {
+            PromotionMaterial m = matMap.get(String.valueOf(row.get("materialId")));
+            String key = m == null ? "UNKNOWN" : String.valueOf(keyFn.apply(m));
+            Map<String, Object> bucket = agg.computeIfAbsent(key, k -> {
+                Map<String, Object> b = new LinkedHashMap<>();
+                b.put(dimKey, k);
+                b.put("materialCount", 0);
+                b.put("pv", 0L);
+                b.put("uv", 0L);
+                b.put("leads", 0L);
+                b.put("contracted", 0L);
+                b.put("estimatedCommission", BigDecimal.ZERO);
+                return b;
+            });
+            bucket.put("materialCount", ((Integer) bucket.get("materialCount")) + 1);
+            bucket.put("pv", ((Long) bucket.get("pv")) + ((Number) row.get("pv")).longValue());
+            bucket.put("uv", ((Long) bucket.get("uv")) + ((Number) row.get("uv")).longValue());
+            bucket.put("leads", ((Long) bucket.get("leads")) + ((Number) row.get("leads")).longValue());
+            bucket.put("contracted", ((Long) bucket.get("contracted")) + ((Number) row.get("contracted")).longValue());
+            bucket.put("estimatedCommission", ((BigDecimal) bucket.get("estimatedCommission")).add((BigDecimal) row.get("estimatedCommission")));
+        }
+        return new ArrayList<>(agg.values());
     }
 }

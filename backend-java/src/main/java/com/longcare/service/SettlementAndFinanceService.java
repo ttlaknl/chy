@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 
 @Service
@@ -22,6 +23,11 @@ public class SettlementAndFinanceService {
     private final AccompanyOrderRepository accompanyRepo;
     private final ReconciliationDisputeRepository disputeRepo;
     private final CommissionRuleRepository commissionRuleRepo;
+    private final CommissionBillRepository commissionBillRepo;
+    private final LeadRecordRepository leadRepo;
+    private final ChannelRepository channelRepo;
+    private final PromotionMaterialRepository promoRepo;
+    private final QcAlertRepository qcAlertRepo;
     private final ClearingInstructionRepository clearingRepo;
     private final AuditService auditService;
 
@@ -35,6 +41,11 @@ public class SettlementAndFinanceService {
                                         AccompanyOrderRepository accompanyRepo,
                                         ReconciliationDisputeRepository disputeRepo,
                                         CommissionRuleRepository commissionRuleRepo,
+                                        CommissionBillRepository commissionBillRepo,
+                                        LeadRecordRepository leadRepo,
+                                        ChannelRepository channelRepo,
+                                        PromotionMaterialRepository promoRepo,
+                                        QcAlertRepository qcAlertRepo,
                                         ClearingInstructionRepository clearingRepo,
                                         AuditService auditService) {
         this.medicareRepo = medicareRepo;
@@ -47,6 +58,11 @@ public class SettlementAndFinanceService {
         this.accompanyRepo = accompanyRepo;
         this.disputeRepo = disputeRepo;
         this.commissionRuleRepo = commissionRuleRepo;
+        this.commissionBillRepo = commissionBillRepo;
+        this.leadRepo = leadRepo;
+        this.channelRepo = channelRepo;
+        this.promoRepo = promoRepo;
+        this.qcAlertRepo = qcAlertRepo;
         this.clearingRepo = clearingRepo;
         this.auditService = auditService;
     }
@@ -55,10 +71,6 @@ public class SettlementAndFinanceService {
         return medicareRepo.findByTenantId(TenantContext.get().tenantId());
     }
 
-    /**
-     * 医保基金结算声明式物理入账 (AC-09 / AC-25)：
-     * 严禁自费、商保、陪诊、院中陪护订单写入 medicare_settlement。
-     */
     @Transactional
     public MedicareSettlement createMedicareSettlement(String billingMonth, List<String> workOrderIds, String policyVersion) {
         if (workOrderIds == null || workOrderIds.isEmpty()) {
@@ -95,10 +107,13 @@ public class SettlementAndFinanceService {
                 throw new BusinessException("ORDER_NOT_ELIGIBLE", "工单未通过质控机审，禁止纳入医保申报：" + wo.getOrderNo());
             }
 
-            BigDecimal orderAmt = workOrderItemRepo.findByWorkOrderId(wo.getId()).stream()
+            List<WorkOrderItem> woItems = workOrderItemRepo.findByWorkOrderId(wo.getId());
+            if (woItems.isEmpty()) {
+                throw new BusinessException("WORK_ORDER_ITEMS_MISSING", "工单缺少执行期快照明细，禁止医保结算：" + wo.getOrderNo());
+            }
+            BigDecimal orderAmt = woItems.stream()
                     .map(WorkOrderItem::getUnitPrice)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (orderAmt.compareTo(BigDecimal.ZERO) == 0) orderAmt = BigDecimal.valueOf(120.00);
 
             MedicareSettlementItem mItem = new MedicareSettlementItem();
             mItem.setId("MSI-" + UUID.randomUUID().toString().substring(0, 8));
@@ -158,9 +173,12 @@ public class SettlementAndFinanceService {
             if ("MEDICARE".equalsIgnoreCase(wo.getFundingType())) {
                 throw new BusinessException("DUAL_LEDGER_VIOLATION", "医保基金工单不可写入商业自费账套");
             }
-            BigDecimal amt = workOrderItemRepo.findByWorkOrderId(wo.getId()).stream()
+            List<WorkOrderItem> woItems = workOrderItemRepo.findByWorkOrderId(wo.getId());
+            if (woItems.isEmpty()) {
+                throw new BusinessException("WORK_ORDER_ITEMS_MISSING", "商业工单缺少执行期明细：" + wo.getOrderNo());
+            }
+            BigDecimal amt = woItems.stream()
                     .map(WorkOrderItem::getUnitPrice).reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (amt.compareTo(BigDecimal.ZERO) == 0) amt = BigDecimal.valueOf(180.00);
             CommercialSettlementItem ci = new CommercialSettlementItem();
             ci.setId("CSI-" + UUID.randomUUID().toString().substring(0, 8));
             ci.setTenantId(tenantId);
@@ -178,6 +196,55 @@ public class SettlementAndFinanceService {
         return saved;
     }
 
+    /**
+     * 日终自动对账 (AC-11)：比对医保申报批次与明细总额、异常整改工单，自动生成差异工单。
+     */
+    @Transactional
+    public List<ReconciliationDispute> runDailyReconciliation() {
+        String tenantId = TenantContext.get().tenantId();
+        List<ReconciliationDispute> created = new ArrayList<>();
+        for (MedicareSettlement ms : medicareRepo.findByTenantId(tenantId)) {
+            List<MedicareSettlementItem> items = medicareItemRepo.findBySettlementId(ms.getId());
+            BigDecimal itemsSum = items.stream().map(MedicareSettlementItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (!items.isEmpty() && itemsSum.compareTo(ms.getTotalAmount()) != 0) {
+                ReconciliationDispute d = new ReconciliationDispute();
+                d.setId("DI-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+                d.setTenantId(tenantId);
+                d.setCode("DF-" + System.currentTimeMillis() % 100000);
+                d.setDisputeType("金额差异");
+                d.setAmount(ms.getTotalAmount().subtract(itemsSum).abs());
+                d.setOwnerName("财务对账专员");
+                d.setReason("日终对账发现批次 " + ms.getBatchNo() + " 与明细合计不一致");
+                d.setStatus("OPEN");
+                created.add(disputeRepo.save(d));
+            }
+        }
+        for (WorkOrder wo : workOrderRepo.findByTenantId(tenantId)) {
+            if ("MEDICARE".equalsIgnoreCase(wo.getFundingType())
+                    && ("QC_RECTIFYING".equalsIgnoreCase(wo.getStatus()) || "PAUSED_HOSPITAL".equalsIgnoreCase(wo.getStatus()))) {
+                boolean exists = disputeRepo.findByTenantId(tenantId).stream()
+                        .anyMatch(d -> d.getReason() != null && d.getReason().contains(wo.getOrderNo()));
+                if (!exists) {
+                    BigDecimal amt = workOrderItemRepo.findByWorkOrderId(wo.getId()).stream()
+                            .map(WorkOrderItem::getUnitPrice).reduce(BigDecimal.ZERO, BigDecimal::add);
+                    ReconciliationDispute d = new ReconciliationDispute();
+                    d.setId("DI-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+                    d.setTenantId(tenantId);
+                    d.setCode("DF-" + System.currentTimeMillis() % 100000);
+                    d.setDisputeType("异常工单差异");
+                    d.setAmount(amt);
+                    d.setOwnerName("质控-王");
+                    d.setReason("日终对账巡检工单 " + wo.getOrderNo() + " 状态为 " + wo.getStatus());
+                    d.setStatus("OPEN");
+                    created.add(disputeRepo.save(d));
+                }
+            }
+        }
+        auditService.log(tenantId, TenantContext.get().userId(),
+                "RECONCILIATION", "DAILY_RUN", "Generated disputes=" + created.size(), "SUCCESS");
+        return created;
+    }
+
     public List<ReconciliationDispute> listDisputes() {
         return disputeRepo.findByTenantId(TenantContext.get().tenantId());
     }
@@ -187,6 +254,21 @@ public class SettlementAndFinanceService {
         req.setTenantId(TenantContext.get().tenantId());
         if (req.getCode() == null) req.setCode("DF-" + System.currentTimeMillis() % 100000);
         return disputeRepo.save(req);
+    }
+
+    public ReconciliationDispute appealDispute(String id, String reason) {
+        ReconciliationDispute d = disputeRepo.findById(id)
+                .orElseThrow(() -> new BusinessException("NOT_FOUND", "差异单不存在"));
+        d.setStatus("APPEALING");
+        if (reason != null && !reason.isBlank()) d.setReason(reason);
+        return disputeRepo.save(d);
+    }
+
+    public ReconciliationDispute closeDispute(String id) {
+        ReconciliationDispute d = disputeRepo.findById(id)
+                .orElseThrow(() -> new BusinessException("NOT_FOUND", "差异单不存在"));
+        d.setStatus("CLOSED");
+        return disputeRepo.save(d);
     }
 
     public List<CommissionRule> listCommissionRules() {
@@ -202,6 +284,90 @@ public class SettlementAndFinanceService {
         if (req.getId() == null) req.setId("CM-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
         req.setTenantId(TenantContext.get().tenantId());
         return commissionRuleRepo.save(req);
+    }
+
+    public List<CommissionBill> listCommissionBills() {
+        return commissionBillRepo.findByTenantIdOrderByCreatedAtDesc(TenantContext.get().tenantId());
+    }
+
+    /**
+     * 基于商业账可分配毛利生成分润账单（AC-10），严禁基金进入分润基数，自动叠加质控扣减。
+     */
+    @Transactional
+    public List<CommissionBill> generateCommissionBills(String billingMonth) {
+        String tenantId = TenantContext.get().tenantId();
+        List<CommercialSettlement> commercials = commercialRepo.findByTenantId(tenantId).stream()
+                .filter(c -> billingMonth == null || billingMonth.isBlank() || billingMonth.equals(c.getBillingMonth()))
+                .toList();
+        if (commercials.isEmpty()) {
+            throw new BusinessException("COMMERCIAL_SETTLEMENT_NOT_FOUND", "当前账期无商业账套可分配毛利记录");
+        }
+        CommercialSettlement source = commercials.get(0);
+        BigDecimal totalMargin = commercials.stream()
+                .map(CommercialSettlement::getDistributableMargin)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        Map<String, BigDecimal> channelRateMap = new HashMap<>();
+        for (Channel ch : channelRepo.findByTenantId(tenantId)) {
+            channelRateMap.put(ch.getId(), ch.getCommissionRate());
+        }
+        Map<String, PromotionMaterial> matMap = new HashMap<>();
+        for (PromotionMaterial pm : promoRepo.findByTenantId(tenantId)) {
+            matMap.put(pm.getMaterialId(), pm);
+        }
+        long openAlerts = qcAlertRepo.findByTenantIdOrderByCreatedAtDesc(tenantId).stream()
+                .filter(a -> "OPEN".equalsIgnoreCase(a.getStatus()))
+                .count();
+        BigDecimal qualityDeduction = BigDecimal.valueOf(openAlerts * 20.0);
+
+        List<LeadRecord> eligibleLeads = leadRepo.findByTenantId(tenantId).stream()
+                .filter(l -> Boolean.TRUE.equals(l.getCommissionEligible()))
+                .filter(l -> l.getSourceMaterialId() != null && matMap.containsKey(l.getSourceMaterialId()))
+                .filter(l -> !"FROZEN".equalsIgnoreCase(matMap.get(l.getSourceMaterialId()).getStatus()))
+                .toList();
+
+        List<CommissionBill> generated = new ArrayList<>();
+        if (eligibleLeads.isEmpty()) return generated;
+        BigDecimal shareEach = totalMargin.divide(BigDecimal.valueOf(eligibleLeads.size()), 2, RoundingMode.HALF_UP);
+
+        for (LeadRecord lead : eligibleLeads) {
+            PromotionMaterial pm = matMap.get(lead.getSourceMaterialId());
+            BigDecimal rate = channelRateMap.getOrDefault(pm.getChannelId(), BigDecimal.valueOf(0.08));
+            BigDecimal gross = shareEach.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal payable = gross.subtract(qualityDeduction).max(BigDecimal.ZERO);
+
+            CommissionBill bill = new CommissionBill();
+            bill.setId("CBILL-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+            bill.setTenantId(tenantId);
+            bill.setBillNo("CB-" + System.currentTimeMillis() % 100000 + "-" + generated.size());
+            bill.setBillingMonth(source.getBillingMonth());
+            bill.setChannelId(pm.getChannelId());
+            bill.setPromoterId(pm.getPromoterId());
+            bill.setPromoterName(pm.getPromoterName());
+            bill.setSourceCommercialSettlementId(source.getId());
+            bill.setDistributableMargin(shareEach);
+            bill.setCommissionRate(rate);
+            bill.setQualityDeduction(qualityDeduction);
+            bill.setPayableAmount(payable);
+            bill.setStatus("CONFIRMED");
+            generated.add(commissionBillRepo.save(bill));
+        }
+        return generated;
+    }
+
+    @Transactional
+    public ClearingInstruction convertBillToClearing(String billId) {
+        CommissionBill bill = commissionBillRepo.findById(billId)
+                .orElseThrow(() -> new BusinessException("NOT_FOUND", "分润账单不存在"));
+        ClearingInstruction ci = new ClearingInstruction();
+        ci.setPayeeName(bill.getPromoterName());
+        ci.setAmount(bill.getPayableAmount());
+        ci.setRemark("来自非基金分润账单 " + bill.getBillNo());
+        ClearingInstruction saved = createClearingInstruction(ci);
+        bill.setClearingInstructionId(saved.getId());
+        bill.setStatus("CLEARED");
+        commissionBillRepo.save(bill);
+        return saved;
     }
 
     public List<ClearingInstruction> listClearingInstructions() {

@@ -22,6 +22,8 @@ public class CareReceiver {
     private String idNoEncrypted;
     @Column(nullable = false)
     private String idNoMasked;
+    private String phoneEncrypted;
+    private String phoneMasked;
     private String disabilityLevel = "中度";
     @Column(nullable = false)
     private String fundingType = "MEDICARE"; // MEDICARE, COMMERCIAL, SELF_PAY
@@ -48,6 +50,10 @@ public class CareReceiver {
     public void setIdNoEncrypted(String idNoEncrypted) { this.idNoEncrypted = idNoEncrypted; }
     public String getIdNoMasked() { return idNoMasked; }
     public void setIdNoMasked(String idNoMasked) { this.idNoMasked = idNoMasked; }
+    public String getPhoneEncrypted() { return phoneEncrypted; }
+    public void setPhoneEncrypted(String phoneEncrypted) { this.phoneEncrypted = phoneEncrypted; }
+    public String getPhoneMasked() { return phoneMasked; }
+    public void setPhoneMasked(String phoneMasked) { this.phoneMasked = phoneMasked; }
     public String getDisabilityLevel() { return disabilityLevel; }
     public void setDisabilityLevel(String disabilityLevel) { this.disabilityLevel = disabilityLevel; }
     public String getFundingType() { return fundingType; }

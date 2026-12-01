@@ -3,9 +3,8 @@ package shortlink
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -13,16 +12,13 @@ type Handler struct {
 	frontendBaseURL string
 	backendURL      string
 	client          *http.Client
-	mu              sync.RWMutex
-	pvCounters      map[string]*atomic.Int64
 }
 
 func NewHandler(frontendBaseURL, backendURL string) *Handler {
 	return &Handler{
 		frontendBaseURL: frontendBaseURL,
 		backendURL:      backendURL,
-		client:          &http.Client{Timeout: 2 * time.Second},
-		pvCounters:      make(map[string]*atomic.Int64),
+		client:          &http.Client{Timeout: 3 * time.Second},
 	}
 }
 
@@ -33,21 +29,12 @@ func (h *Handler) Redirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.mu.Lock()
-	cnt, ok := h.pvCounters[code]
-	if !ok {
-		cnt = &atomic.Int64{}
-		h.pvCounters[code] = cnt
-	}
-	h.mu.Unlock()
-	cnt.Add(1)
-
 	visitorKey := r.URL.Query().Get("uid")
 	if visitorKey == "" {
 		visitorKey = r.RemoteAddr + "|" + r.UserAgent()
 	}
 
-	// Async non-blocking visit telemetry to core Java service
+	// Non-blocking DB persistence via Java core service
 	if h.backendURL != "" {
 		go func(sc, vk string) {
 			payload, _ := json.Marshal(map[string]string{
@@ -70,17 +57,19 @@ func (h *Handler) Redirect(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
+// Stats fetches real DB-aggregated funnel stats directly from the Java backend (zero in-memory counters).
 func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
-	h.mu.RLock()
-	out := make(map[string]int64, len(h.pvCounters))
-	for k, v := range h.pvCounters {
-		out[k] = v.Load()
+	if h.backendURL == "" {
+		http.Error(w, "BACKEND_URL not configured", http.StatusServiceUnavailable)
+		return
 	}
-	h.mu.RUnlock()
-
+	resp, err := h.client.Get(h.backendURL + "/api/promo/funnel")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"code": "OK",
-		"data": out,
-	})
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
 }

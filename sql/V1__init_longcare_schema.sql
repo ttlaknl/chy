@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS care_receiver (
     name                VARCHAR(64) NOT NULL,
     id_no_encrypted     VARCHAR(256) NOT NULL,
     id_no_masked        VARCHAR(32) NOT NULL,
+    phone_encrypted     VARCHAR(256),
+    phone_masked        VARCHAR(32),
     disability_level    VARCHAR(32) NOT NULL,
     funding_type        VARCHAR(32) NOT NULL CHECK (funding_type IN ('MEDICARE', 'COMMERCIAL', 'SELF_PAY')),
     address             VARCHAR(256),
@@ -511,3 +513,134 @@ CREATE POLICY tenant_isolation_medicare_settlement ON medicare_settlement
 DROP POLICY IF EXISTS tenant_isolation_commercial_settlement ON commercial_settlement;
 CREATE POLICY tenant_isolation_commercial_settlement ON commercial_settlement
     USING (tenant_id = current_setting('app.current_tenant_id', true));
+
+-- 11. 系统账号、评分历史追溯、家属评价与地方适配配置
+CREATE TABLE IF NOT EXISTS sys_user_account (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    org_id              VARCHAR(64) NOT NULL,
+    site_id             VARCHAR(64) NOT NULL,
+    user_id             VARCHAR(64) NOT NULL UNIQUE,
+    role                VARCHAR(32) NOT NULL,
+    tab_label           VARCHAR(64) NOT NULL,
+    display_name        VARCHAR(64) NOT NULL,
+    short_label         VARCHAR(16) NOT NULL,
+    default_route       VARCHAR(128) NOT NULL,
+    linked_staff_id     VARCHAR(64),
+    linked_customer_id  VARCHAR(64),
+    sort_order          INTEGER NOT NULL DEFAULT 1,
+    status              VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'
+);
+
+CREATE TABLE IF NOT EXISTS staff_score_history (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    staff_id            VARCHAR(64) NOT NULL REFERENCES staff(id),
+    duty_score          NUMERIC(5,2),
+    eval_score          NUMERIC(5,2),
+    satisfaction_score  NUMERIC(5,2),
+    complaint_score     NUMERIC(5,2),
+    cert_train_score    NUMERIC(5,2),
+    volume_score        NUMERIC(5,2),
+    composite_score     NUMERIC(5,2),
+    rating_level        VARCHAR(8),
+    veto_hit            VARCHAR(64) NOT NULL DEFAULT 'NONE',
+    calculated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS family_review (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    work_order_id       VARCHAR(64) NOT NULL,
+    staff_id            VARCHAR(64) NOT NULL,
+    customer_id         VARCHAR(64) NOT NULL,
+    score               NUMERIC(5,2) NOT NULL,
+    comment             TEXT,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS regional_adapter_config (
+    id                  VARCHAR(64) PRIMARY KEY,
+    adapter_key         VARCHAR(64) NOT NULL UNIQUE,
+    city_code           VARCHAR(32) NOT NULL,
+    city_name           VARCHAR(64) NOT NULL,
+    protocol            VARCHAR(128) NOT NULL,
+    endpoint_url        VARCHAR(256),
+    status              VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'
+);
+
+-- 12. P0-2 扩展落库表：地方目录映射、评分等级规则、分润账单、复评续约任务、现场异常上报
+CREATE TABLE IF NOT EXISTS catalog_mapping (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    city_code           VARCHAR(32) NOT NULL,
+    city_name           VARCHAR(64) NOT NULL,
+    legacy_code         VARCHAR(64) NOT NULL,
+    legacy_name         VARCHAR(128) NOT NULL,
+    national_code       VARCHAR(32) NOT NULL,
+    national_name       VARCHAR(128) NOT NULL,
+    effective_date      DATE NOT NULL,
+    status              VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'
+);
+
+CREATE TABLE IF NOT EXISTS staff_level_rule (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    city_code           VARCHAR(32) NOT NULL,
+    rule_name           VARCHAR(128) NOT NULL,
+    duty_weight         NUMERIC(5,4) NOT NULL DEFAULT 0.3000,
+    eval_weight         NUMERIC(5,4) NOT NULL DEFAULT 0.2000,
+    satisfaction_weight NUMERIC(5,4) NOT NULL DEFAULT 0.1500,
+    complaint_weight    NUMERIC(5,4) NOT NULL DEFAULT 0.1500,
+    cert_train_weight   NUMERIC(5,4) NOT NULL DEFAULT 0.1000,
+    volume_weight       NUMERIC(5,4) NOT NULL DEFAULT 0.1000,
+    threshold_a         NUMERIC(5,2) NOT NULL DEFAULT 90.00,
+    threshold_b         NUMERIC(5,2) NOT NULL DEFAULT 80.00,
+    threshold_c         NUMERIC(5,2) NOT NULL DEFAULT 70.00,
+    status              VARCHAR(32) NOT NULL DEFAULT 'ACTIVE'
+);
+
+CREATE TABLE IF NOT EXISTS commission_bill (
+    id                              VARCHAR(64) PRIMARY KEY,
+    tenant_id                       VARCHAR(64) NOT NULL,
+    bill_no                         VARCHAR(64) NOT NULL UNIQUE,
+    billing_month                   VARCHAR(16) NOT NULL,
+    channel_id                      VARCHAR(64) NOT NULL,
+    promoter_id                     VARCHAR(64) NOT NULL,
+    promoter_name                   VARCHAR(64) NOT NULL,
+    source_commercial_settlement_id VARCHAR(64) NOT NULL,
+    distributable_margin            NUMERIC(12,2) NOT NULL,
+    commission_rate                 NUMERIC(5,4) NOT NULL,
+    quality_deduction               NUMERIC(12,2) NOT NULL DEFAULT 0,
+    payable_amount                  NUMERIC(12,2) NOT NULL,
+    clearing_instruction_id         VARCHAR(64),
+    status                          VARCHAR(32) NOT NULL DEFAULT 'DRAFT',
+    created_at                      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS follow_up_task (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    task_type           VARCHAR(32) NOT NULL,
+    customer_id         VARCHAR(64) NOT NULL,
+    customer_name       VARCHAR(64) NOT NULL,
+    due_date            DATE NOT NULL,
+    owner_name          VARCHAR(64) NOT NULL,
+    note                TEXT,
+    status              VARCHAR(32) NOT NULL DEFAULT 'OPEN',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS exception_record (
+    id                  VARCHAR(64) PRIMARY KEY,
+    tenant_id           VARCHAR(64) NOT NULL,
+    code                VARCHAR(64) NOT NULL UNIQUE,
+    work_order_id       VARCHAR(64),
+    exception_type      VARCHAR(64) NOT NULL,
+    reporter_name       VARCHAR(64) NOT NULL,
+    customer_name       VARCHAR(64) NOT NULL,
+    detail              TEXT NOT NULL,
+    measure             TEXT,
+    status              VARCHAR(32) NOT NULL DEFAULT 'OPEN',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -10,7 +10,22 @@ import (
 )
 
 func TestGatewayEdgeRoutes(t *testing.T) {
-	router, err := buildRouter("", "http://localhost:5173")
+	backendStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/public/promo/visit", "/api/promo/funnel":
+			_, _ = w.Write([]byte(`{"code":"OK","data":{"totalPv":1}}`))
+		case "/api/gateway/adapters":
+			_, _ = w.Write([]byte(`{"code":"OK","data":[{"adapterKey":"wuhan","cityCode":"420100"}]}`))
+		case "/api/gateway/adapter/wuhan/qualify":
+			_, _ = w.Write([]byte(`{"code":"OK","data":{"eligible":true,"cityCode":"420100"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer backendStub.Close()
+
+	router, err := buildRouter(backendStub.URL, "http://localhost:5173")
 	if err != nil {
 		t.Fatalf("buildRouter failed: %v", err)
 	}
@@ -39,7 +54,14 @@ func TestGatewayEdgeRoutes(t *testing.T) {
 		t.Fatalf("/edge/time status = %d", rec.Code)
 	}
 
-	// 4. GPS geofence heartbeat
+	// 4. GPS geofence heartbeat (rejects missing coordinates, passes valid coordinates)
+	badHb, _ := json.Marshal(map[string]any{"workOrderId": "W001", "staffId": "ST001"})
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/edge/gps/heartbeat", bytes.NewReader(badHb)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on missing coords, got %d", rec.Code)
+	}
+
 	hbBody, _ := json.Marshal(map[string]any{
 		"workOrderId": "W001", "staffId": "ST001",
 		"lat": 30.553, "lng": 114.219,
@@ -66,9 +88,15 @@ func TestGatewayEdgeRoutes(t *testing.T) {
 		t.Fatalf("/edge/offline/verify status = %d", rec.Code)
 	}
 
-	// 6. Pluggable regional adapter
+	// 6. DB-delegated regional adapter lookup & qualify
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/edge/adapter/wuhan/qualify", bytes.NewReader([]byte(`{"idNo":"420105194503120028"}`))))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/edge/adapters", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/edge/adapters status = %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/edge/adapter/wuhan/qualify", bytes.NewReader([]byte(`{"customerId":"CU001"}`))))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/edge/adapter/wuhan/qualify status = %d", rec.Code)
 	}

@@ -77,9 +77,17 @@ public class CustomerClinicalService {
         if (req.getOrgId() == null) req.setOrgId(TenantContext.get().orgId());
         if (req.getSiteId() == null) req.setSiteId("SITE-01");
         if (req.getArchiveNo() == null) req.setArchiveNo("WH-C-" + System.currentTimeMillis() % 10000);
-        String rawId = req.getIdNoEncrypted() == null ? "420105194801011234" : req.getIdNoEncrypted();
+        if (isBlank(req.getIdNoEncrypted())) {
+            throw new BusinessException("ID_NO_REQUIRED", "身份证号为必填项（将通过 SM4 加密落库）");
+        }
+        String rawId = req.getIdNoEncrypted().trim();
         req.setIdNoMasked(gmCryptoService.maskIdCard(rawId));
         req.setIdNoEncrypted(gmCryptoService.sm4Encrypt(rawId));
+        if (!isBlank(req.getPhoneEncrypted())) {
+            String rawPhone = req.getPhoneEncrypted().trim();
+            req.setPhoneMasked(gmCryptoService.maskPhone(rawPhone));
+            req.setPhoneEncrypted(gmCryptoService.sm4Encrypt(rawPhone));
+        }
         return customerRepo.save(req);
     }
 

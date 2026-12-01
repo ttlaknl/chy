@@ -3,11 +3,14 @@
     <div class="stage-heading">
       <div>
         <h1 class="page-title">物理双账套结算、合规分润与 3.8 过渡期清分台账</h1>
-        <p class="page-desc">medicare_settlement 严禁写入自费项目 · 严禁以医保基金为基数分润 · 银行回单与财务双人复核（AC-09 / AC-10 / AC-24）</p>
+        <p class="page-desc">medicare_settlement 严禁写入自费项目 · 严禁以医保基金为基数分润 · 银行回单与财务双人复核（全部源自数据库实时工单与台账）</p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-primary" @click="testMedicareSubmit('W001')">医保申报(W001)</button>
-        <button class="btn btn-danger" @click="testMedicareSubmit('W003')">测试越权混账(W003自费进医保)</button>
+        <select v-model="selectedOrderId" style="border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fff">
+          <option v-for="wo in orders" :key="wo.id" :value="wo.id">{{ wo.orderNo }} ({{ wo.fundingType }} / {{ wo.status }})</option>
+        </select>
+        <button class="btn btn-primary" @click="submitSelectedToMedicare">提交医保结算账套</button>
+        <button class="btn btn-soft" @click="runReconciliation">执行日终对账</button>
       </div>
     </div>
 
@@ -62,7 +65,7 @@
     <section class="card" style="margin-top: 14px">
       <div class="card-head">
         <div class="card-title"><svg class="icon"><use href="#i-file" /></svg>3.8 清分指令与过渡期线下打款台账（SaaS 不碰资金池 · 预留 IF-12/IF-13）</div>
-        <button class="btn btn-soft btn-sm" @click="addClearing">生成清分指令</button>
+        <button class="btn btn-soft btn-sm" @click="openClearingModal">生成清分指令</button>
       </div>
       <div class="card-body">
         <div class="tbl-wrap">
@@ -95,62 +98,182 @@
 
     <section class="card" style="margin-top: 14px">
       <div class="card-head">
-        <div class="card-title"><svg class="icon"><use href="#i-link" /></svg>非基金分润规则（AC-10 硬拦截基金基数）</div>
-        <button class="btn btn-danger btn-sm" @click="testForbiddenCommission">测试创建基金基数分润(拦截)</button>
+        <div class="card-title"><svg class="icon"><use href="#i-link" /></svg>非基金分润规则与分润账单（AC-10 硬拦截基金基数 · 联动清分）</div>
+        <div class="row" style="gap: 8px">
+          <button class="btn btn-primary btn-sm" @click="generateBills">生成非基金分润账单</button>
+          <button class="btn btn-danger btn-sm" @click="testForbiddenCommission">测试创建基金基数分润(拦截)</button>
+        </div>
       </div>
       <div class="card-body">
         <div class="row" v-for="r in rules" :key="r.id" style="justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line-2)">
           <span><b>{{ r.name }}</b> · 基数：<code>{{ r.baseType }}</code></span>
           <span class="badge b-teal">{{ (Number(r.rate) * 100).toFixed(0) }}%</span>
         </div>
+        <div class="tbl-wrap" style="margin-top: 12px">
+          <table>
+            <thead>
+              <tr><th>账单号</th><th>账期</th><th>推广人</th><th>可分配毛利</th><th>比例</th><th>质控扣减</th><th>应付金额</th><th>状态</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="b in commissionBills" :key="b.id">
+                <td class="mono td-strong">{{ b.billNo }}</td>
+                <td>{{ b.billingMonth }}</td>
+                <td>{{ b.promoterName }}</td>
+                <td class="num">¥{{ Number(b.distributableMargin).toLocaleString() }}</td>
+                <td class="num">{{ (Number(b.commissionRate) * 100).toFixed(1) }}%</td>
+                <td class="num">¥{{ Number(b.qualityDeduction || 0).toLocaleString() }}</td>
+                <td class="num td-strong">¥{{ Number(b.payableAmount).toLocaleString() }}</td>
+                <td><span class="badge" :class="b.status === 'CLEARED' ? 'b-green' : 'b-blue'">{{ b.status }}</span></td>
+                <td>
+                  <button v-if="b.status !== 'CLEARED'" class="btn btn-soft btn-sm" @click="billToClearing(b.id)">转清分指令</button>
+                  <span v-else class="mono hint" style="margin: 0">{{ b.clearingInstructionId }}</span>
+                </td>
+              </tr>
+              <tr v-if="!commissionBills.length">
+                <td colspan="9" class="hint" style="text-align: center">暂无非基金分润账单</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
+
+    <div v-if="clearingOpen" class="modal-mask" @click.self="clearingOpen = false">
+      <div class="modal">
+        <h3 class="modal-title">生成清分指令（选择数据库站点/人员作为收款方）</h3>
+        <div class="form-grid">
+          <div class="field">
+            <label>收款方</label>
+            <select v-model="clearingForm.payeeName">
+              <option v-for="p in payeeOptions" :key="p" :value="p">{{ p }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>清分金额（元）</label>
+            <input v-model.number="clearingForm.amount" type="number" />
+          </div>
+        </div>
+        <div class="row" style="justify-content: flex-end; margin-top: 16px">
+          <button class="btn btn-ghost" @click="clearingOpen = false">取消</button>
+          <button class="btn btn-primary" @click="submitClearing">确认生成</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { apiRequest } from '../api/client'
+import { computed, onMounted, ref } from 'vue'
+import { apiRequest, getSession } from '../api/client'
 import { showToast } from '../stores/toast'
 
 const medicare = ref<any[]>([])
 const commercial = ref<any[]>([])
 const clearings = ref<any[]>([])
 const rules = ref<any[]>([])
+const commissionBills = ref<any[]>([])
+const orders = ref<any[]>([])
+const tenants = ref<any[]>([])
+const staffList = ref<any[]>([])
+const selectedOrderId = ref('')
+const clearingOpen = ref(false)
+const clearingForm = ref({ payeeName: '', amount: 1000 })
+
+const payeeOptions = computed(() => [
+  ...tenants.value.map((t) => t.name),
+  ...staffList.value.map((s) => s.name),
+])
 
 async function loadAll() {
-  medicare.value = await apiRequest('/api/settlements/medicare')
-  commercial.value = await apiRequest('/api/settlements/commercial')
-  clearings.value = await apiRequest('/api/clearing/instructions')
-  rules.value = await apiRequest('/api/commissions/rules')
+  const [ms, cs, cl, rl, cb, wos, ts, st] = await Promise.all([
+    apiRequest<any[]>('/api/settlements/medicare'),
+    apiRequest<any[]>('/api/settlements/commercial'),
+    apiRequest<any[]>('/api/clearing/instructions'),
+    apiRequest<any[]>('/api/commissions/rules'),
+    apiRequest<any[]>('/api/commissions/bills'),
+    apiRequest<any[]>('/api/work-orders'),
+    apiRequest<any[]>('/api/tenants'),
+    apiRequest<any[]>('/api/staff'),
+  ])
+  medicare.value = ms
+  commercial.value = cs
+  clearings.value = cl
+  rules.value = rl
+  commissionBills.value = cb
+  orders.value = wos
+  tenants.value = ts
+  staffList.value = st
+  if (wos.length && !selectedOrderId.value) selectedOrderId.value = wos[0].id
 }
 
-async function testMedicareSubmit(woId: string) {
+async function runReconciliation() {
   try {
-    await apiRequest('/api/settlements/medicare', {
-      method: 'POST',
-      body: JSON.stringify({ billingMonth: '2026-12', workOrderIds: [woId], policyVersion: 'v2026.12' }),
-    })
-    showToast(`工单 ${woId} 已写入医保基金结算主账`)
+    const created = await apiRequest<any[]>('/api/reconciliation/run', { method: 'POST', body: '{}' })
+    showToast(`日终自动对账完成，新识别差异工单 ${created.length} 条（可在“日终对账差异”处理）`)
     await loadAll()
   } catch (e: any) {
     showToast(e.message, 'err')
   }
 }
 
-async function addClearing() {
+async function generateBills() {
+  try {
+    const bills = await apiRequest<any[]>('/api/commissions/bills/generate', { method: 'POST', body: '{}' })
+    showToast(`已基于商业可分配毛利生成 ${bills.length} 笔分润账单`)
+    await loadAll()
+  } catch (e: any) {
+    showToast(e.message, 'err')
+  }
+}
+
+async function billToClearing(billId: string) {
+  try {
+    await apiRequest(`/api/commissions/bills/${billId}/to-clearing`, { method: 'POST', body: '{}' })
+    showToast('分润账单已转为过渡期清分指令')
+    await loadAll()
+  } catch (e: any) {
+    showToast(e.message, 'err')
+  }
+}
+
+async function submitSelectedToMedicare() {
+  if (!selectedOrderId.value) return
+  try {
+    await apiRequest('/api/settlements/medicare', {
+      method: 'POST',
+      body: JSON.stringify({
+        billingMonth: new Date().toISOString().slice(0, 7),
+        workOrderIds: [selectedOrderId.value],
+        policyVersion: 'v2026.12',
+      }),
+    })
+    showToast(`工单 ${selectedOrderId.value} 已写入医保基金结算主账`)
+    await loadAll()
+  } catch (e: any) {
+    showToast(e.message, 'err')
+  }
+}
+
+function openClearingModal() {
+  if (payeeOptions.value.length) clearingForm.value.payeeName = payeeOptions.value[0]
+  clearingOpen.value = true
+}
+
+async function submitClearing() {
   await apiRequest('/api/clearing/instructions', {
     method: 'POST',
-    body: JSON.stringify({ payeeName: '五里站点', amount: 3600 }),
+    body: JSON.stringify(clearingForm.value),
   })
   showToast('已生成清分指令（不沉淀资金池）')
+  clearingOpen.value = false
   await loadAll()
 }
 
 async function recordPay(id: string) {
+  const op = getSession()?.userId || 'finance_op1'
   await apiRequest(`/api/clearing/instructions/${id}/offline-pay`, {
     method: 'POST',
-    body: JSON.stringify({ bankReceiptNo: 'ICBC-' + (Date.now() % 100000), operatorId: 'finance_op1' }),
+    body: JSON.stringify({ bankReceiptNo: 'BANK-' + Date.now(), operatorId: op }),
   })
   showToast('已录入线下银行回单')
   await loadAll()

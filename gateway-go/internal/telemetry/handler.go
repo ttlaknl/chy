@@ -42,6 +42,13 @@ func (h *Handler) GpsHeartbeat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": "INVALID_JSON", "message": err.Error()})
 		return
 	}
+	if req.Lat == 0 || req.Lng == 0 || req.TargetLat == 0 || req.TargetLng == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"code":    "INVALID_COORDINATES",
+			"message": "必须提供有效的当前定位与客户档案目标经纬度",
+		})
+		return
+	}
 	if req.RadiusMeters <= 0 {
 		req.RadiusMeters = 500
 	}
@@ -52,12 +59,12 @@ func (h *Handler) GpsHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code": "OK",
 		"data": map[string]any{
-			"workOrderId":     req.WorkOrderID,
-			"distanceMeters":  math.Round(distM*10) / 10,
-			"radiusMeters":    req.RadiusMeters,
-			"geofencePassed":  passed,
-			"serverEpochMs":   time.Now().UnixMilli(),
-			"heartbeatSm3":    digest,
+			"workOrderId":    req.WorkOrderID,
+			"distanceMeters": math.Round(distM*10) / 10,
+			"radiusMeters":   req.RadiusMeters,
+			"geofencePassed": passed,
+			"serverEpochMs":  time.Now().UnixMilli(),
+			"heartbeatSm3":   digest,
 		},
 	})
 }
@@ -93,9 +100,6 @@ func (h *Handler) VerifyOfflineChain(w http.ResponseWriter, r *http.Request) {
 }
 
 func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
-	if lat2 == 0 && lng2 == 0 {
-		return 15.0
-	}
 	const R = 6371000.0
 	dLat := (lat2 - lat1) * math.Pi / 180.0
 	dLng := (lng2 - lng1) * math.Pi / 180.0

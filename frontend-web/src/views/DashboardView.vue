@@ -3,7 +3,7 @@
     <div class="stage-heading">
       <div>
         <h1 class="page-title">运营驾驶舱</h1>
-        <p class="page-desc">实时经营指标 · 物理双账套监控 · 渠道漏斗 · 预警一键派单闭环（FR-20 / AC-13）</p>
+        <p class="page-desc">实时经营指标 · 物理双账套监控 · 渠道漏斗 · 预警一键派单闭环（数据全部源自数据库实时聚合）</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-primary" @click="$router.push('/work-orders')">
@@ -56,16 +56,20 @@
     <div class="grid g-2-1" style="margin-top: 14px">
       <section class="card">
         <div class="card-head">
-          <div class="card-title"><svg class="icon"><use href="#i-chart" /></svg>工单履约趋势 · 近 7 日</div>
-          <span class="card-sub">Design Token Driven</span>
+          <div class="card-title"><svg class="icon"><use href="#i-chart" /></svg>工单履约趋势 · 近 7 日（数据库实时统计）</div>
+          <span class="card-sub">work_order 按日聚合</span>
         </div>
         <div class="card-body">
-          <div class="chart-box">
-            <div v-for="(h, idx) in overview?.trend7Days || [58, 72, 64, 88, 76, 93, 82]" :key="idx" class="bar" :style="{ height: h + '%' }" :title="`第${idx + 1}日: ${h}单`"></div>
+          <div class="chart-box" v-if="trendPoints.length">
+            <div v-for="pt in trendPoints" :key="pt.date" style="flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: flex-end; gap: 4px">
+              <span class="mono" style="font-size: 10px; color: var(--muted)">{{ pt.total }}</span>
+              <div class="bar" style="width: 100%" :style="{ height: barHeightPct(pt.total) + '%' }" :title="`${pt.date}: 总${pt.total}单 / 已完成${pt.completed}单`"></div>
+              <span class="mono" style="font-size: 10px; color: var(--faint)">{{ pt.date }}</span>
+            </div>
           </div>
+          <div v-else class="hint">暂无工单趋势数据</div>
           <div class="legend">
-            <span><i class="lg-dot" style="background: var(--primary)"></i>已通过五层证据链</span>
-            <span><i class="lg-dot" style="background: var(--accent)"></i>双账套隔离校验 100%</span>
+            <span><i class="lg-dot" style="background: var(--primary)"></i>每日工单总数（来自数据库 work_order）</span>
           </div>
         </div>
       </section>
@@ -83,7 +87,7 @@
             </div>
             <div class="row">
               <span class="badge" :class="al.status === 'OPEN' ? 'b-amber' : 'b-green'">{{ al.status }}</span>
-              <button v-if="al.status === 'OPEN'" class="btn btn-primary btn-sm" @click="dispatchAlert(al.id)">
+              <button v-if="al.status === 'OPEN'" class="btn btn-primary btn-sm" @click="openDispatchModal(al)">
                 派发核查
               </button>
             </div>
@@ -91,6 +95,39 @@
           <div v-if="!(overview?.alerts || []).length" class="hint">暂无未处置预警</div>
         </div>
       </section>
+    </div>
+
+    <div v-if="dispatchTarget" class="modal-mask" @click.self="dispatchTarget = null">
+      <div class="modal">
+        <h3 class="modal-title">预警处置派单：{{ dispatchTarget.alertType }}</h3>
+        <div class="form-grid">
+          <div class="field">
+            <label>处置动作</label>
+            <select v-model="dispatchForm.taskType">
+              <option value="INVESTIGATE">INVESTIGATE（现场/远程核查）</option>
+              <option value="REASSIGN">REASSIGN（立即改派长护师）</option>
+              <option value="RECTIFY">RECTIFY（限期质控整改）</option>
+              <option value="FREEZE_CHANNEL">FREEZE_CHANNEL（冻结高风险推广物料）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>指定处置人</label>
+            <input v-model="dispatchForm.handlerName" placeholder="如：质控专员 / 风控主管" />
+          </div>
+          <div v-if="dispatchForm.taskType === 'FREEZE_CHANNEL'" class="field full">
+            <label>选择待冻结物料（从数据库 promo_material 读取）</label>
+            <select v-model="dispatchForm.targetMaterialId">
+              <option v-for="m in materials" :key="m.materialId" :value="m.materialId">
+                {{ m.materialId }} · {{ m.promoterName }} ({{ m.shortCode }} / {{ m.status }})
+              </option>
+            </select>
+          </div>
+        </div>
+        <div class="row" style="justify-content: flex-end; margin-top: 16px">
+          <button class="btn btn-ghost" @click="dispatchTarget = null">取消</button>
+          <button class="btn btn-primary" @click="submitDispatch">确认派单</button>
+        </div>
+      </div>
     </div>
 
     <div class="grid g3" style="margin-top: 14px">
@@ -116,7 +153,7 @@
         <div class="card-body">
           <div class="notice notice-amber">
             <svg class="icon"><use href="#i-lock" /></svg>
-            <div>Go 网关 + Java 微服务全链路支持 SM2/SM3/SM4 与 PG/DM8/KingbaseES 方言解耦（{{ matrix?.activeDbVendor || 'H2_PG' }}）。</div>
+            <div>当前数据库适配：<b>{{ matrix?.activeDbVendor || '加载中...' }}</b> · 支持 SM2/SM3/SM4 与国产化库无缝切换。</div>
           </div>
         </div>
       </section>
@@ -125,13 +162,29 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '../api/client'
 import { showToast } from '../stores/toast'
 
+interface TrendPoint {
+  date: string
+  total: number
+  completed: number
+}
+
 const overview = ref<any>(null)
 const matrix = ref<any>(null)
+const materials = ref<any[]>([])
+const dispatchTarget = ref<any>(null)
+const dispatchForm = ref({ taskType: 'INVESTIGATE', handlerName: '质控专员', targetMaterialId: '' })
 const stages = ['线索', '资格预审', '评估', '方案', '签约', '建档', '排班', '履约', '质控', '结算', '复评', '终止']
+
+const trendPoints = computed<TrendPoint[]>(() => overview.value?.trend7Days || [])
+const maxTrend = computed(() => Math.max(1, ...trendPoints.value.map((p) => p.total)))
+
+function barHeightPct(val: number) {
+  return val <= 0 ? 6 : Math.max(18, Math.round((val / maxTrend.value) * 88))
+}
 
 async function loadData() {
   try {
@@ -142,13 +195,31 @@ async function loadData() {
   }
 }
 
-async function dispatchAlert(id: string) {
+async function openDispatchModal(alert: any) {
+  dispatchTarget.value = alert
+  dispatchForm.value = { taskType: 'INVESTIGATE', handlerName: '质控专员', targetMaterialId: '' }
   try {
-    await apiRequest(`/api/dashboard/alerts/${id}/dispatch`, {
+    const mats = await apiRequest<any[]>('/api/promo/materials')
+    materials.value = mats
+    if (mats.length) dispatchForm.value.targetMaterialId = mats[0].materialId
+  } catch {
+    materials.value = []
+  }
+}
+
+async function submitDispatch() {
+  if (!dispatchTarget.value) return
+  try {
+    await apiRequest(`/api/dashboard/alerts/${dispatchTarget.value.id}/dispatch`, {
       method: 'POST',
-      body: JSON.stringify({ taskType: 'INVESTIGATE', handlerName: '质控专员-王' }),
+      body: JSON.stringify(dispatchForm.value),
     })
-    showToast('已派发质控核查工单并落库追踪')
+    showToast(
+      dispatchForm.value.taskType === 'FREEZE_CHANNEL'
+        ? '已派发冻结风险渠道任务并剥离该物料分润资格'
+        : '已派发预警处置工单并落库追踪'
+    )
+    dispatchTarget.value = null
     await loadData()
   } catch (e: any) {
     showToast(e.message, 'err')

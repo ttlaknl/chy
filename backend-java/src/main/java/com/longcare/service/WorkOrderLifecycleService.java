@@ -104,8 +104,9 @@ public class WorkOrderLifecycleService {
             if (!qualified) continue;
 
             double residentScore = customer.getSiteId().equals(s.getSiteId()) ? 40.0 : 20.0;
-            double distKm = haversineKm(customer.getLat(), customer.getLng(), s.getHomeLat(), s.getHomeLng());
-            double distScore = Math.max(0.0, 40.0 - distKm * 4.0);
+            boolean hasCoords = customer.getLat() != null && customer.getLng() != null && s.getHomeLat() != null && s.getHomeLng() != null;
+            double distKm = hasCoords ? haversineKm(customer.getLat(), customer.getLng(), s.getHomeLat(), s.getHomeLng()) : 99.0;
+            double distScore = hasCoords ? Math.max(0.0, 40.0 - distKm * 4.0) : 0.0;
             double hours = s.getMonthlyHours() == null ? 0.0 : s.getMonthlyHours().doubleValue();
             double balanceScore = Math.max(0.0, 20.0 - hours * 0.1);
             double total = Math.round((residentScore + distScore + balanceScore) * 100.0) / 100.0;
@@ -211,10 +212,16 @@ public class WorkOrderLifecycleService {
 
     @Transactional
     public WorkOrder checkIn(String workOrderId, Double lat, Double lng, String watermarkHash, Long monotonicClockMs) {
+        if (lat == null || lng == null || (lat == 0.0 && lng == 0.0)) {
+            throw new BusinessException("INVALID_GPS_COORDINATES", "签到必须上传有效设备定位经纬度");
+        }
         WorkOrder wo = getOrderChecked(workOrderId);
         CareReceiver customer = clinicalService.getCustomer(wo.getCustomerId());
         if ("HOSPITALIZED_PAUSED".equalsIgnoreCase(customer.getStatus())) {
             throw new BusinessException("HOSPITAL_MELT_FUSE", "参保人住院熔断中，禁止签到");
+        }
+        if (customer.getLat() == null || customer.getLng() == null) {
+            throw new BusinessException("CUSTOMER_COORDINATES_MISSING", "客户档案未维护电子围栏中心坐标");
         }
         double distKm = haversineKm(customer.getLat(), customer.getLng(), lat, lng);
         boolean geofenceOk = distKm <= 0.5;
@@ -232,15 +239,15 @@ public class WorkOrderLifecycleService {
     public WorkOrder checkOut(String workOrderId, String sopCompletedJson, String vitalsJson, String watermarkHash, Integer durationMinutes) {
         WorkOrder wo = getOrderChecked(workOrderId);
         wo.setCheckOutTime(Instant.now());
-        wo.setDurationMinutes(durationMinutes == null ? 35 : durationMinutes);
-        wo.setSopCompletedJson(isBlank(sopCompletedJson) ? "[\"SOP全部完成\"]" : sopCompletedJson);
-        wo.setVitalsJson(isBlank(vitalsJson) ? "{\"bp\":\"126/78\",\"hr\":74}" : vitalsJson);
+        wo.setDurationMinutes(durationMinutes == null ? 0 : durationMinutes);
+        wo.setSopCompletedJson(sopCompletedJson);
+        wo.setVitalsJson(vitalsJson);
         if (!isBlank(watermarkHash)) wo.setWatermarkPhotoHash(watermarkHash);
         wo.setStatus("SIGN_PENDING");
         workOrderRepo.save(wo);
 
         saveEvidence(wo, "WATERMARK_PHOTO", null, null, System.currentTimeMillis(), null,
-                gmCryptoService.sm3Hex(workOrderId + ":CHECKOUT:" + wo.getSopCompletedJson()), null, false);
+                gmCryptoService.sm3Hex(workOrderId + ":CHECKOUT:" + String.valueOf(wo.getSopCompletedJson())), null, false);
         return wo;
     }
 
@@ -433,7 +440,9 @@ public class WorkOrderLifecycleService {
     }
 
     private double haversineKm(Double lat1, Double lng1, Double lat2, Double lng2) {
-        if (lat1 == null || lng1 == null || lat2 == null || lng2 == null) return 0.2;
+        if (lat1 == null || lng1 == null || lat2 == null || lng2 == null) {
+            throw new BusinessException("INVALID_GPS_COORDINATES", "缺少有效定位坐标");
+        }
         double r = 6371.0;
         double dLat = Math.toRadians(lat2 - lat1);
         double dLng = Math.toRadians(lng2 - lng1);

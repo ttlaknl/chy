@@ -3,7 +3,7 @@
     <div class="stage-heading">
       <div>
         <h1 class="page-title">智能排班与服务工单全生命周期</h1>
-        <p class="page-desc">硬约束+软评分 Top 3 派单 · 执行期快照冻结 · 五层证据链 · 纸质/电子双轨确认 · 住院熔断（AC-02~AC-07 / AC-25）</p>
+        <p class="page-desc">硬约束+软评分 Top 3 派单 · 执行期快照冻结 · 五层证据链 · 纸质/电子双轨确认 · 住院熔断（全量数据源自数据库）</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-primary" @click="openDispatchModal">
@@ -43,8 +43,8 @@
                 <div class="row-actions">
                   <button class="btn btn-ghost btn-sm" @click="viewDetail(wo.id)">快照与证据链</button>
                   <button v-if="wo.status === 'DISPATCHED'" class="btn btn-soft btn-sm" @click="runStep(wo.id, 'accept')">接单</button>
-                  <button v-if="wo.status === 'ACCEPTED'" class="btn btn-soft btn-sm" @click="checkIn(wo.id)">定位签到</button>
-                  <button v-if="wo.status === 'IN_PROGRESS'" class="btn btn-soft btn-sm" @click="checkOut(wo.id)">SOP签退</button>
+                  <button v-if="wo.status === 'ACCEPTED'" class="btn btn-soft btn-sm" @click="openCheckIn(wo)">定位签到</button>
+                  <button v-if="wo.status === 'IN_PROGRESS'" class="btn btn-soft btn-sm" @click="openCheckOut(wo)">SOP签退</button>
                   <button v-if="wo.status === 'SIGN_PENDING'" class="btn btn-primary btn-sm" @click="openSign(wo)">双轨确认</button>
                 </div>
               </td>
@@ -93,7 +93,7 @@
             </select>
           </div>
           <div class="field">
-            <label>指定长护师（测试互斥可选 ST004 吴医生）</label>
+            <label>指定长护师</label>
             <select v-model="selectedStaffId">
               <option v-for="s in staffList" :key="s.id" :value="s.id">{{ s.name }} ({{ s.roleType }} / {{ s.ratingLevel }}级 / {{ s.dispatchStatus }})</option>
             </select>
@@ -106,6 +106,37 @@
         <div class="row" style="justify-content: flex-end; margin-top: 16px">
           <button class="btn btn-ghost" @click="dispatchOpen = false">取消</button>
           <button class="btn btn-primary" @click="createOrder">生成并派单</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 签到坐标录入弹窗 -->
+    <div v-if="checkInTarget" class="modal-mask" @click.self="checkInTarget = null">
+      <div class="modal">
+        <h3 class="modal-title">现场电子围栏签到（{{ checkInTarget.orderNo }}）</h3>
+        <div class="form-grid">
+          <div class="field"><label>现场采集纬度 (lat)</label><input v-model.number="checkInForm.lat" type="number" step="0.0001" /></div>
+          <div class="field"><label>现场采集经度 (lng)</label><input v-model.number="checkInForm.lng" type="number" step="0.0001" /></div>
+        </div>
+        <div class="row" style="justify-content: flex-end; margin-top: 16px">
+          <button class="btn btn-ghost" @click="checkInTarget = null">取消</button>
+          <button class="btn btn-primary" @click="submitCheckIn">确认定位签到</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 签退 SOP 与体征录入弹窗 -->
+    <div v-if="checkOutTarget" class="modal-mask" @click.self="checkOutTarget = null">
+      <div class="modal">
+        <h3 class="modal-title">SOP 完成勾选与生命体征签退（{{ checkOutTarget.orderNo }}）</h3>
+        <div class="form-grid">
+          <div class="field"><label>服务时长（分钟）</label><input v-model.number="checkOutForm.durationMinutes" type="number" /></div>
+          <div class="field"><label>生命体征 JSON</label><input v-model="checkOutForm.vitalsJson" placeholder='{"bp":"124/76","hr":72}' /></div>
+          <div class="field full"><label>已完成 SOP 步骤 JSON</label><textarea v-model="checkOutForm.sopCompletedJson"></textarea></div>
+        </div>
+        <div class="row" style="justify-content: flex-end; margin-top: 16px">
+          <button class="btn btn-ghost" @click="checkOutTarget = null">取消</button>
+          <button class="btn btn-primary" @click="submitCheckOut">提交签退</button>
         </div>
       </div>
     </div>
@@ -129,7 +160,11 @@
               <option value="CAREGIVER">长护师代签（测试拦截）</option>
             </select>
           </div>
-          <div class="field full" v-if="signForm.signTrack === 'PAPER_QR'">
+          <div class="field">
+            <label>确认人账号ID</label>
+            <input v-model="signForm.signerId" />
+          </div>
+          <div class="field" v-if="signForm.signTrack === 'PAPER_QR'">
             <label>预印纸质单二维码（应为 {{ signTarget.paperQrCode }}）</label>
             <input v-model="signForm.paperQrCode" />
           </div>
@@ -151,13 +186,21 @@ import { showToast } from '../stores/toast'
 const orders = ref<any[]>([])
 const plans = ref<any[]>([])
 const staffList = ref<any[]>([])
+const customers = ref<any[]>([])
 const candidates = ref<any[]>([])
 const detail = ref<any>(null)
 const dispatchOpen = ref(false)
-const selectedPlanId = ref('PL001')
-const selectedStaffId = ref('ST001')
+const selectedPlanId = ref('')
+const selectedStaffId = ref('')
+
+const checkInTarget = ref<any>(null)
+const checkInForm = ref({ lat: 0, lng: 0 })
+
+const checkOutTarget = ref<any>(null)
+const checkOutForm = ref({ durationMinutes: 30, sopCompletedJson: '', vitalsJson: '' })
+
 const signTarget = ref<any>(null)
-const signForm = ref({ signTrack: 'PAPER_QR', signerId: 'FAM-WANG', signerRole: 'FAMILY', paperQrCode: '' })
+const signForm = ref({ signTrack: 'PAPER_QR', signerId: '', signerRole: 'FAMILY', paperQrCode: '' })
 
 function statusTone(s: string) {
   if (['PENDING_SETTLEMENT', 'SETTLEMENT_LOCKED', 'SETTLED'].includes(s)) return 'b-green'
@@ -174,16 +217,27 @@ async function loadOrders() {
 }
 
 async function openDispatchModal() {
-  plans.value = await apiRequest('/api/plans')
-  staffList.value = await apiRequest('/api/staff')
+  const [pl, st, cu] = await Promise.all([
+    apiRequest<any[]>('/api/plans'),
+    apiRequest<any[]>('/api/staff'),
+    apiRequest<any[]>('/api/customers'),
+  ])
+  plans.value = pl
+  staffList.value = st
+  customers.value = cu
+  if (pl.length && !selectedPlanId.value) selectedPlanId.value = pl[0].id
+  if (st.length && !selectedStaffId.value) selectedStaffId.value = st[0].id
   dispatchOpen.value = true
 }
 
 async function fetchTop3() {
+  const plan = plans.value.find((p) => p.id === selectedPlanId.value)
+  if (!plan) return
   try {
+    const itemCodes = JSON.parse(plan.itemsJson || '[]')
     candidates.value = await apiRequest('/api/work-orders/recommend', {
       method: 'POST',
-      body: JSON.stringify({ customerId: 'CU001', itemCodes: ['01.02.008', '01.04.012'] }),
+      body: JSON.stringify({ customerId: plan.customerId, itemCodes }),
     })
   } catch (e: any) {
     showToast(e.message, 'err')
@@ -214,27 +268,62 @@ async function runStep(id: string, action: string) {
   await loadOrders()
 }
 
-async function checkIn(id: string) {
-  await apiRequest(`/api/work-orders/${id}/check-in`, {
-    method: 'POST',
-    body: JSON.stringify({ lat: 30.553, lng: 114.219, monotonicClockMs: Date.now() }),
-  })
-  showToast('已完成电子围栏签到与授时水印存证')
-  await loadOrders()
+async function openCheckIn(wo: any) {
+  checkInTarget.value = wo
+  const cust = await apiRequest<any>(`/api/customers/${wo.customerId}`)
+  checkInForm.value.lat = cust.lat || 0
+  checkInForm.value.lng = cust.lng || 0
 }
 
-async function checkOut(id: string) {
-  await apiRequest(`/api/work-orders/${id}/check-out`, {
-    method: 'POST',
-    body: JSON.stringify({ durationMinutes: 42, sopCompletedJson: '["协助进食","翻身拍背"]', vitalsJson: '{"bp":"124/76"}' }),
+async function submitCheckIn() {
+  try {
+    await apiRequest(`/api/work-orders/${checkInTarget.value.id}/check-in`, {
+      method: 'POST',
+      body: JSON.stringify({ ...checkInForm.value, monotonicClockMs: Math.floor(performance.now()) }),
+    })
+    showToast('已完成电子围栏签到与授时水印存证')
+    checkInTarget.value = null
+    await loadOrders()
+  } catch (e: any) {
+    showToast(e.message, 'err')
+  }
+}
+
+async function openCheckOut(wo: any) {
+  checkOutTarget.value = wo
+  const d = await apiRequest<any>(`/api/work-orders/${wo.id}`)
+  const sopSteps = (d.items || []).flatMap((it: any) => {
+    try { return JSON.parse(it.sopSnapshotJson || '[]') } catch { return [] }
   })
-  showToast('已签退，等待家属双轨确认')
-  await loadOrders()
+  checkOutForm.value = {
+    durationMinutes: 35,
+    sopCompletedJson: JSON.stringify(sopSteps),
+    vitalsJson: '{"bp":"122/76","hr":74}',
+  }
+}
+
+async function submitCheckOut() {
+  try {
+    await apiRequest(`/api/work-orders/${checkOutTarget.value.id}/check-out`, {
+      method: 'POST',
+      body: JSON.stringify(checkOutForm.value),
+    })
+    showToast('已签退，等待家属双轨确认')
+    checkOutTarget.value = null
+    await loadOrders()
+  } catch (e: any) {
+    showToast(e.message, 'err')
+  }
 }
 
 function openSign(wo: any) {
   signTarget.value = wo
-  signForm.value.paperQrCode = wo.paperQrCode || ''
+  signForm.value = {
+    signTrack: 'PAPER_QR',
+    signerId: wo.customerId || '',
+    signerRole: 'FAMILY',
+    paperQrCode: wo.paperQrCode || '',
+  }
 }
 
 async function submitSign() {
@@ -243,7 +332,7 @@ async function submitSign() {
       method: 'POST',
       body: JSON.stringify({
         ...signForm.value,
-        signerId: signForm.value.signerRole === 'CAREGIVER' ? signTarget.value.staffId : 'FAM-WANG',
+        signerId: signForm.value.signerRole === 'CAREGIVER' ? signTarget.value.staffId : signForm.value.signerId,
       }),
     })
     showToast('双轨确认成功并已通过 100% 机审')

@@ -57,6 +57,15 @@ public class DataSeeder implements CommandLineRunner {
     private final PlatformConfigRepository configRepo;
     private final MessageTemplateRepository msgTemplateRepo;
     private final SysDictRepository dictRepo;
+    private final SysUserAccountRepository accountRepo;
+    private final FamilyReviewRepository reviewRepo;
+    private final StaffScoreHistoryRepository scoreHistoryRepo;
+    private final RegionalAdapterConfigRepository adapterRepo;
+    private final CatalogMappingRepository mappingRepo;
+    private final StaffLevelRuleRepository levelRuleRepo;
+    private final CommissionBillRepository commissionBillRepo;
+    private final FollowUpTaskRepository followUpRepo;
+    private final ExceptionRecordRepository exceptionRepo;
     private final GmCryptoService gmCryptoService;
     private final ObjectMapper objectMapper;
 
@@ -79,7 +88,12 @@ public class DataSeeder implements CommandLineRunner {
                       GovExportBatchRepository govRepo, EtlJobRepository etlRepo,
                       ApiGatewayEndpointRepository gatewayRepo, AuditLogRepository auditRepo,
                       PlatformConfigRepository configRepo, MessageTemplateRepository msgTemplateRepo,
-                      SysDictRepository dictRepo, GmCryptoService gmCryptoService, ObjectMapper objectMapper) {
+                      SysDictRepository dictRepo, SysUserAccountRepository accountRepo,
+                      FamilyReviewRepository reviewRepo, StaffScoreHistoryRepository scoreHistoryRepo,
+                      RegionalAdapterConfigRepository adapterRepo, CatalogMappingRepository mappingRepo,
+                      StaffLevelRuleRepository levelRuleRepo, CommissionBillRepository commissionBillRepo,
+                      FollowUpTaskRepository followUpRepo, ExceptionRecordRepository exceptionRepo,
+                      GmCryptoService gmCryptoService, ObjectMapper objectMapper) {
         this.tenantRepo = tenantRepo;
         this.roleRepo = roleRepo;
         this.staffRepo = staffRepo;
@@ -119,6 +133,15 @@ public class DataSeeder implements CommandLineRunner {
         this.configRepo = configRepo;
         this.msgTemplateRepo = msgTemplateRepo;
         this.dictRepo = dictRepo;
+        this.accountRepo = accountRepo;
+        this.reviewRepo = reviewRepo;
+        this.scoreHistoryRepo = scoreHistoryRepo;
+        this.adapterRepo = adapterRepo;
+        this.mappingRepo = mappingRepo;
+        this.levelRuleRepo = levelRuleRepo;
+        this.commissionBillRepo = commissionBillRepo;
+        this.followUpRepo = followUpRepo;
+        this.exceptionRepo = exceptionRepo;
         this.gmCryptoService = gmCryptoService;
         this.objectMapper = objectMapper;
     }
@@ -265,6 +288,7 @@ public class DataSeeder implements CommandLineRunner {
         cu1.setId("CU001"); cu1.setTenantId("T001"); cu1.setOrgId("O002"); cu1.setSiteId("SITE-01");
         cu1.setArchiveNo("WH-C-0001"); cu1.setName("王秀兰");
         cu1.setIdNoEncrypted(gmCryptoService.sm4Encrypt("420105194503120028")); cu1.setIdNoMasked("4201**********0028");
+        cu1.setPhoneEncrypted(gmCryptoService.sm4Encrypt("13800138001")); cu1.setPhoneMasked("138****8001");
         cu1.setDisabilityLevel("中度失能"); cu1.setFundingType("MEDICARE"); cu1.setAddress("武汉市汉阳区晴川街18号");
         cu1.setLat(30.553); cu1.setLng(114.219); cu1.setStatus("ACTIVE");
 
@@ -272,6 +296,7 @@ public class DataSeeder implements CommandLineRunner {
         cu2.setId("CU002"); cu2.setTenantId("T001"); cu2.setOrgId("O002"); cu2.setSiteId("SITE-01");
         cu2.setArchiveNo("WH-C-0002"); cu2.setName("刘建国");
         cu2.setIdNoEncrypted(gmCryptoService.sm4Encrypt("420105194108200015")); cu2.setIdNoMasked("4201**********0015");
+        cu2.setPhoneEncrypted(gmCryptoService.sm4Encrypt("13800138002")); cu2.setPhoneMasked("138****8002");
         cu2.setDisabilityLevel("重度失能"); cu2.setFundingType("MEDICARE"); cu2.setAddress("武汉市汉阳区墨水湖路66号");
         cu2.setLat(30.548); cu2.setLng(114.212); cu2.setStatus("HOSPITALIZED_PAUSED");
 
@@ -279,6 +304,7 @@ public class DataSeeder implements CommandLineRunner {
         cu3.setId("CU003"); cu3.setTenantId("T001"); cu3.setOrgId("O002"); cu3.setSiteId("SITE-02");
         cu3.setArchiveNo("WH-C-0003"); cu3.setName("赵阿姨");
         cu3.setIdNoEncrypted(gmCryptoService.sm4Encrypt("420105195206110042")); cu3.setIdNoMasked("4201**********0042");
+        cu3.setPhoneEncrypted(gmCryptoService.sm4Encrypt("13800138003")); cu3.setPhoneMasked("138****8003");
         cu3.setDisabilityLevel("轻度失能"); cu3.setFundingType("SELF_PAY"); cu3.setAddress("武汉市汉阳区五里新村9栋");
         cu3.setLat(30.542); cu3.setLng(114.205); cu3.setStatus("ACTIVE");
         customerRepo.saveAll(List.of(cu1, cu2, cu3));
@@ -329,6 +355,7 @@ public class DataSeeder implements CommandLineRunner {
         wo1.setVitalsJson("{\"bp\":\"124/76\",\"hr\":72}");
         wo1.setSignTrack("PAPER_QR"); wo1.setSignerId("FAM-WANG"); wo1.setPaperQrCode("QR-W001-WO-20261201-001");
         wo1.setDutyScore(BigDecimal.valueOf(96)); wo1.setStatus("PENDING_SETTLEMENT");
+        wo1.setCreatedAt(Instant.now().minus(2, ChronoUnit.DAYS));
 
         WorkOrder wo2 = new WorkOrder();
         wo2.setId("W002"); wo2.setTenantId("T001"); wo2.setOrgId("O002"); wo2.setSiteId("SITE-01");
@@ -336,6 +363,7 @@ public class DataSeeder implements CommandLineRunner {
         wo2.setStaffId("ST001"); wo2.setStaffName("周丽"); wo2.setFundingType("MEDICARE");
         wo2.setPaperQrCode("QR-W002-WO-20261201-002");
         wo2.setStatus("ACCEPTED");
+        wo2.setCreatedAt(Instant.now());
 
         WorkOrder wo3 = new WorkOrder();
         wo3.setId("W003"); wo3.setTenantId("T001"); wo3.setOrgId("O002"); wo3.setSiteId("SITE-02");
@@ -349,6 +377,7 @@ public class DataSeeder implements CommandLineRunner {
         wo3.setSopCompletedJson("[\"关节屈伸训练\"]"); wo3.setVitalsJson("{\"bp\":\"120/75\"}");
         wo3.setSignTrack("ELECTRONIC"); wo3.setSignerId("CU003");
         wo3.setDutyScore(BigDecimal.valueOf(92)); wo3.setStatus("PENDING_SETTLEMENT");
+        wo3.setCreatedAt(Instant.now().minus(1, ChronoUnit.DAYS));
         workOrderRepo.saveAll(List.of(wo1, wo2, wo3));
 
         WorkOrderItem woi1 = new WorkOrderItem();
@@ -361,7 +390,17 @@ public class DataSeeder implements CommandLineRunner {
         woi2.setItemCode("01.04.012"); woi2.setItemName("定时翻身拍背叩击");
         woi2.setSopSnapshotJson("[\"检查骨隆突受压部位\",\"30度侧卧减压垫放置\",\"由下而上由外向内拍背\"]");
         woi2.setUnitPrice(BigDecimal.valueOf(45.00)); woi2.setPolicyVersion("v2026.12");
-        workOrderItemRepo.saveAll(List.of(woi1, woi2));
+        WorkOrderItem woi3 = new WorkOrderItem();
+        woi3.setId("WOI-003"); woi3.setTenantId("T001"); woi3.setWorkOrderId("W002");
+        woi3.setItemCode("01.02.008"); woi3.setItemName("协助进食/进水");
+        woi3.setSopSnapshotJson("[\"确认食物温度与性状\",\"抬高床头30-45度\",\"小口慢喂防呛咳并记录进食量\"]");
+        woi3.setUnitPrice(BigDecimal.valueOf(45.00)); woi3.setPolicyVersion("v2026.12");
+        WorkOrderItem woi4 = new WorkOrderItem();
+        woi4.setId("WOI-004"); woi4.setTenantId("T001"); woi4.setWorkOrderId("W003");
+        woi4.setItemCode("01.05.015"); woi4.setItemName("肢体被动活动训练");
+        woi4.setSopSnapshotJson("[\"确认无骨折脱位禁忌\",\"按大关节到小关节轻柔活动\",\"观察表情耐受度并记录\"]");
+        woi4.setUnitPrice(BigDecimal.valueOf(55.00)); woi4.setPolicyVersion("v2026.12");
+        workOrderItemRepo.saveAll(List.of(woi1, woi2, woi3, woi4));
 
         EvidenceFile ev1 = new EvidenceFile();
         ev1.setId("EV-001"); ev1.setTenantId("T001"); ev1.setWorkOrderId("W001");
@@ -534,5 +573,105 @@ public class DataSeeder implements CommandLineRunner {
         alInit.setId("AU001"); alInit.setTenantId("T001"); alInit.setOperatorId("system");
         alInit.setModule("SYSTEM"); alInit.setAction("INIT_SEED"); alInit.setDetail("初始化国家36项目录及示范租户基线数据"); alInit.setResult("SUCCESS");
         auditRepo.save(alInit);
+
+        // 13. 系统账号、家属评价、评分历史与地方医保适配器配置（全量落库）
+        SysUserAccount acc1 = new SysUserAccount();
+        acc1.setId("ACC-01"); acc1.setTenantId("T001"); acc1.setOrgId("O001"); acc1.setSiteId("ALL");
+        acc1.setUserId("admin"); acc1.setRole("HQ_ADMIN"); acc1.setTabLabel("机构后台");
+        acc1.setDisplayName("总部管理员"); acc1.setShortLabel("总"); acc1.setDefaultRoute("/"); acc1.setSortOrder(1);
+
+        SysUserAccount acc2 = new SysUserAccount();
+        acc2.setId("ACC-02"); acc2.setTenantId("T001"); acc2.setOrgId("O002"); acc2.setSiteId("SITE-01");
+        acc2.setUserId("site1_mgr"); acc2.setRole("SITE_MANAGER"); acc2.setTabLabel("加盟商/站点");
+        acc2.setDisplayName("晴川站长"); acc2.setShortLabel("站"); acc2.setDefaultRoute("/dual-ledger"); acc2.setSortOrder(2);
+
+        SysUserAccount acc3 = new SysUserAccount();
+        acc3.setId("ACC-03"); acc3.setTenantId("T001"); acc3.setOrgId("O002"); acc3.setSiteId("SITE-01");
+        acc3.setUserId("ST001"); acc3.setRole("CAREGIVER"); acc3.setTabLabel("长护师");
+        acc3.setDisplayName("周丽(A级)"); acc3.setShortLabel("护"); acc3.setDefaultRoute("/mobile");
+        acc3.setLinkedStaffId("ST001"); acc3.setSortOrder(3);
+
+        SysUserAccount acc4 = new SysUserAccount();
+        acc4.setId("ACC-04"); acc4.setTenantId("T001"); acc4.setOrgId("O002"); acc4.setSiteId("SITE-01");
+        acc4.setUserId("FAM-WANG"); acc4.setRole("FAMILY"); acc4.setTabLabel("家属");
+        acc4.setDisplayName("王秀兰家属"); acc4.setShortLabel("属"); acc4.setDefaultRoute("/mobile");
+        acc4.setLinkedCustomerId("CU001"); acc4.setSortOrder(4);
+
+        SysUserAccount acc5 = new SysUserAccount();
+        acc5.setId("ACC-05"); acc5.setTenantId("T001"); acc5.setOrgId("O001"); acc5.setSiteId("ALL");
+        acc5.setUserId("qc_auditor"); acc5.setRole("QC_AUDITOR"); acc5.setTabLabel("质控/G端输出");
+        acc5.setDisplayName("内部质控专员"); acc5.setShortLabel("控"); acc5.setDefaultRoute("/qc"); acc5.setSortOrder(5);
+        accountRepo.saveAll(List.of(acc1, acc2, acc3, acc4, acc5));
+
+        FamilyReview rv1 = new FamilyReview();
+        rv1.setId("REV-001"); rv1.setTenantId("T001"); rv1.setWorkOrderId("W001");
+        rv1.setStaffId("ST001"); rv1.setCustomerId("CU001"); rv1.setScore(BigDecimal.valueOf(96));
+        rv1.setComment("服务细致耐心，按时到岗");
+        FamilyReview rv2 = new FamilyReview();
+        rv2.setId("REV-002"); rv2.setTenantId("T001"); rv2.setWorkOrderId("W003");
+        rv2.setStaffId("ST002"); rv2.setCustomerId("CU003"); rv2.setScore(BigDecimal.valueOf(90));
+        rv2.setComment("操作规范，主动沟通康复细节");
+        reviewRepo.saveAll(List.of(rv1, rv2));
+
+        StaffScoreHistory sh1 = new StaffScoreHistory();
+        sh1.setId("SH-001"); sh1.setTenantId("T001"); sh1.setStaffId("ST001");
+        sh1.setDutyScore(BigDecimal.valueOf(96)); sh1.setEvalScore(BigDecimal.valueOf(92));
+        sh1.setSatisfactionScore(BigDecimal.valueOf(96)); sh1.setComplaintScore(BigDecimal.valueOf(100));
+        sh1.setCertTrainScore(BigDecimal.valueOf(100)); sh1.setVolumeScore(BigDecimal.valueOf(100));
+        sh1.setCompositeScore(BigDecimal.valueOf(96.60)); sh1.setRatingLevel("A"); sh1.setVetoHit("NONE");
+        scoreHistoryRepo.save(sh1);
+
+        RegionalAdapterConfig ad1 = new RegionalAdapterConfig();
+        ad1.setId("AD-WH"); ad1.setAdapterKey("wuhan"); ad1.setCityCode("420100");
+        ad1.setCityName("武汉市（样板统筹区）"); ad1.setProtocol("RESTful + 国密SM4前置机");
+        ad1.setEndpointUrl("/api/gateway/adapter/wuhan");
+        RegionalAdapterConfig ad2 = new RegionalAdapterConfig();
+        ad2.setId("AD-QJ"); ad2.setAdapterKey("qianjiang"); ad2.setCityCode("429005");
+        ad2.setCityName("潜江市（地市准入参照）"); ad2.setProtocol("WebService SOAP 适配");
+        ad2.setEndpointUrl("/api/gateway/adapter/qianjiang");
+        adapterRepo.saveAll(List.of(ad1, ad2));
+
+        // 14. P0-2 扩展数据：评分等级规则、地方目录映射、分润账单、复评续约任务、现场异常上报
+        StaffLevelRule slr = new StaffLevelRule();
+        slr.setId("SLR-001"); slr.setTenantId("T001"); slr.setCityCode("420100");
+        slr.setRuleName("武汉默认6维评分与等级规则");
+        levelRuleRepo.save(slr);
+
+        CatalogMapping map1 = new CatalogMapping();
+        map1.setId("MAP-001"); map1.setTenantId("T001"); map1.setCityCode("420100"); map1.setCityName("武汉市");
+        map1.setLegacyCode("WH-OLD-101"); map1.setLegacyName("居家助餐喂食");
+        map1.setNationalCode("01.02.008"); map1.setNationalName("协助进食/进水");
+        CatalogMapping map2 = new CatalogMapping();
+        map2.setId("MAP-002"); map2.setTenantId("T001"); map2.setCityCode("429005"); map2.setCityName("潜江市");
+        map2.setLegacyCode("QJ-OLD-203"); map2.setLegacyName("床上体位护理");
+        map2.setNationalCode("01.04.012"); map2.setNationalName("定时翻身拍背叩击");
+        mappingRepo.saveAll(List.of(map1, map2));
+
+        CommissionBill cb1 = new CommissionBill();
+        cb1.setId("CBILL-001"); cb1.setTenantId("T001"); cb1.setBillNo("CB-202611-001");
+        cb1.setBillingMonth("2026-11"); cb1.setChannelId("CH001"); cb1.setPromoterId("ST001"); cb1.setPromoterName("周丽");
+        cb1.setSourceCommercialSettlementId("CS001"); cb1.setDistributableMargin(BigDecimal.valueOf(11970));
+        cb1.setCommissionRate(BigDecimal.valueOf(0.12)); cb1.setQualityDeduction(BigDecimal.ZERO);
+        cb1.setPayableAmount(BigDecimal.valueOf(1436.40)); cb1.setStatus("CONFIRMED");
+        commissionBillRepo.save(cb1);
+
+        FollowUpTask fu1 = new FollowUpTask();
+        fu1.setId("FU001"); fu1.setTenantId("T001"); fu1.setTaskType("REASSESSMENT_DUE");
+        fu1.setCustomerId("CU001"); fu1.setCustomerName("王秀兰");
+        fu1.setDueDate(LocalDate.now().plusDays(15)); fu1.setOwnerName("陈静");
+        fu1.setNote("失能评估到期前15天复评跟进"); fu1.setStatus("OPEN");
+        FollowUpTask fu2 = new FollowUpTask();
+        fu2.setId("FU002"); fu2.setTenantId("T001"); fu2.setTaskType("SELF_PAY_RENEWAL");
+        fu2.setCustomerId("CU003"); fu2.setCustomerName("赵阿姨");
+        fu2.setDueDate(LocalDate.now().plusDays(7)); fu2.setOwnerName("赵敏");
+        fu2.setNote("自费康复增值包即将到期续约提醒"); fu2.setStatus("OPEN");
+        followUpRepo.saveAll(List.of(fu1, fu2));
+
+        ExceptionRecord ex1 = new ExceptionRecord();
+        ex1.setId("EX001"); ex1.setTenantId("T001"); ex1.setCode("EX-1201-01");
+        ex1.setWorkOrderId("W002"); ex1.setExceptionType("客户临时变更时间");
+        ex1.setReporterName("周丽"); ex1.setCustomerName("王秀兰");
+        ex1.setDetail("家属临时就医需顺延至下午15:00"); ex1.setMeasure("站长协调并保留原工单"); ex1.setStatus("OPEN");
+        exceptionRepo.save(ex1);
     }
 }

@@ -6,7 +6,7 @@
         <p class="page-desc">带参物料生成 · 合规拦截评估员/参保人分润 · 冻结不删码兜底 · 30天保护期首触/末触归因（AC-27）</p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-primary" @click="showCreate = true">
+        <button class="btn btn-primary" @click="openCreate">
           <svg class="icon"><use href="#i-plus" /></svg><span>生成推广物料</span>
         </button>
         <button class="btn btn-ghost" @click="loadAll">
@@ -26,6 +26,46 @@
       <svg class="icon"><use href="#i-shield" /></svg>
       <div><b>合规红线：</b>评估员（ASSESSOR）、医保经办人员、参保人本人严禁生成可分润物料；已印发线下二维码冻结后禁止物理删除，扫码仍可提交申请但剥离佣金。</div>
     </div>
+
+    <section class="card card-pad" style="margin-bottom: 14px">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px">
+        <div class="card-title"><svg class="icon"><use href="#i-chart" /></svg>多维度全漏斗归因分析（按物料 / 渠道 / 加盟商 / 站点 / 推广人）</div>
+        <div class="row" style="gap: 6px">
+          <button v-for="d in funnelDims" :key="d.key" class="btn btn-sm" :class="activeDim === d.key ? 'btn-primary' : 'btn-ghost'" @click="activeDim = d.key">
+            {{ d.label }}
+          </button>
+        </div>
+      </div>
+      <div class="tbl-wrap" v-if="funnel">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ activeDimLabel }}</th>
+              <th>物料数 / 场景</th>
+              <th>PV</th>
+              <th>UV</th>
+              <th>线索数</th>
+              <th>签约转化</th>
+              <th>预估非基金佣金</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, idx) in activeFunnelRows" :key="idx">
+              <td class="mono td-strong">{{ row[activeDimKeyField] }}</td>
+              <td>{{ activeDim === 'materials' ? row.landingScene : (row.materialCount + ' 个物料') }}</td>
+              <td class="num">{{ row.pv }}</td>
+              <td class="num">{{ row.uv }}</td>
+              <td class="num">{{ row.leads }}</td>
+              <td class="num">{{ row.contracted }}</td>
+              <td class="num">¥{{ Number(row.estimatedCommission || 0).toLocaleString() }}</td>
+            </tr>
+            <tr v-if="!activeFunnelRows.length">
+              <td colspan="7" class="hint" style="text-align: center">暂无该维度归因数据</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <section class="card card-pad">
       <div class="tbl-wrap">
@@ -75,7 +115,18 @@
       <div class="modal">
         <h3 class="modal-title">生成带参推广二维码与短链接</h3>
         <div class="form-grid">
-          <div class="field"><label>推广人姓名</label><input v-model="form.promoterName" /></div>
+          <div class="field">
+            <label>选择推广人（从数据库人员/客户表读取）</label>
+            <select v-model="selectedPromoterKey" @change="applySelectedPromoter">
+              <option v-for="p in promoterOptions" :key="p.key" :value="p.key">{{ p.label }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>所属渠道（数据库 channel 表）</label>
+            <select v-model="form.channelId">
+              <option v-for="c in channels" :key="c.id" :value="c.id">{{ c.name }}</option>
+            </select>
+          </div>
           <div class="field">
             <label>推广人角色（选 ASSESSOR/INSURED_SELF 将触发拦截）</label>
             <select v-model="form.promoterRole">
@@ -136,38 +187,101 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '../api/client'
 import QrCodeSvg from '../components/QrCodeSvg.vue'
 import { showToast } from '../stores/toast'
 
 const materials = ref<any[]>([])
 const funnel = ref<any>(null)
+const staffList = ref<any[]>([])
+const customers = ref<any[]>([])
+const channels = ref<any[]>([])
 const showCreate = ref(false)
 const previewPoster = ref<any>(null)
+const selectedPromoterKey = ref('')
+const activeDim = ref<'materials' | 'byChannel' | 'byOrg' | 'bySite' | 'byPromoter'>('materials')
+const funnelDims = [
+  { key: 'materials' as const, label: '按物料', keyField: 'materialId' },
+  { key: 'byChannel' as const, label: '按渠道', keyField: 'channelId' },
+  { key: 'byOrg' as const, label: '按加盟商', keyField: 'orgId' },
+  { key: 'bySite' as const, label: '按站点', keyField: 'siteId' },
+  { key: 'byPromoter' as const, label: '按推广人', keyField: 'promoterName' },
+]
+const activeDimLabel = computed(() => funnelDims.find((d) => d.key === activeDim.value)?.label || '维度')
+const activeDimKeyField = computed(() => funnelDims.find((d) => d.key === activeDim.value)?.keyField || 'materialId')
+const activeFunnelRows = computed(() => (funnel.value?.[activeDim.value] as any[]) || [])
 
 const form = ref({
-  promoterId: 'ST001',
-  promoterName: '周丽',
+  promoterId: '',
+  promoterName: '',
   promoterRole: 'CAREGIVER',
+  channelId: '',
   materialType: 'H5_QR',
   landingScene: '长护险资格评估申请',
   commissionEligible: true,
 })
 
+const promoterOptions = computed(() => [
+  ...staffList.value.map((s) => ({
+    key: 'STAFF:' + s.id,
+    id: s.id,
+    name: s.name,
+    role: s.roleType,
+    label: `${s.name} (${s.roleType})`,
+  })),
+  ...customers.value.map((c) => ({
+    key: 'CUST:' + c.id,
+    id: c.id,
+    name: c.name,
+    role: 'INSURED_SELF',
+    label: `${c.name} (参保人 INSURED_SELF)`,
+  })),
+])
+
+function applySelectedPromoter() {
+  const found = promoterOptions.value.find((p) => p.key === selectedPromoterKey.value)
+  if (found) {
+    form.value.promoterId = found.id
+    form.value.promoterName = found.name
+    form.value.promoterRole = found.role
+  }
+}
+
 async function loadAll() {
   try {
-    materials.value = await apiRequest('/api/promo/materials')
-    funnel.value = await apiRequest('/api/promo/funnel')
+    const [mats, fnl, stf, custs, chs] = await Promise.all([
+      apiRequest<any[]>('/api/promo/materials'),
+      apiRequest<any>('/api/promo/funnel'),
+      apiRequest<any[]>('/api/staff'),
+      apiRequest<any[]>('/api/customers'),
+      apiRequest<any[]>('/api/channels'),
+    ])
+    materials.value = mats
+    funnel.value = fnl
+    staffList.value = stf
+    customers.value = custs
+    channels.value = chs
   } catch (e: any) {
     showToast(e.message, 'err')
   }
 }
 
+function openCreate() {
+  if (promoterOptions.value.length > 0) {
+    selectedPromoterKey.value = promoterOptions.value[0].key
+    applySelectedPromoter()
+  }
+  if (channels.value.length > 0) {
+    form.value.channelId = channels.value[0].id
+  }
+  showCreate.value = true
+}
+
 async function createMaterial() {
   try {
     await apiRequest('/api/promo/materials', { method: 'POST', body: JSON.stringify(form.value) })
-    showToast('推广物料生成成功')
+    showToast('推广物料生成成功并已落库')
     showCreate.value = false
     await loadAll()
   } catch (e: any) {

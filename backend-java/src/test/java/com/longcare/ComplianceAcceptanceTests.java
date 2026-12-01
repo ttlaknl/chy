@@ -19,8 +19,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import org.springframework.test.context.ActiveProfiles;
+
 @SpringBootTest
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class ComplianceAcceptanceTests {
 
     @Autowired
@@ -120,10 +123,17 @@ class ComplianceAcceptanceTests {
 
     @Test
     void ac05_hospitalizationCircuitBreakerAndRestore() throws Exception {
+        // 必须提供身份证号，缺失时拦截
+        mockMvc.perform(post("/api/customers")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"无证号测试\",\"fundingType\":\"MEDICARE\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ID_NO_REQUIRED"));
+
         // 创建新客户并派发一笔医保工单
         MvcResult custRes = mockMvc.perform(post("/api/customers")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"周测试\",\"fundingType\":\"MEDICARE\",\"disabilityLevel\":\"中度\"}"))
+                        .content("{\"name\":\"周测试\",\"idNoEncrypted\":\"420105194801011234\",\"phoneEncrypted\":\"13800138999\",\"fundingType\":\"MEDICARE\",\"disabilityLevel\":\"中度\",\"lat\":30.553,\"lng\":114.219}"))
                 .andExpect(status().isOk()).andReturn();
         String custId = objectMapper.readTree(custRes.getResponse().getContentAsString()).path("data").path("id").asText();
 
@@ -422,5 +432,130 @@ class ComplianceAcceptanceTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalPv", greaterThan(0)))
                 .andExpect(jsonPath("$.data.totalLeads", greaterThanOrEqualTo(3)));
+    }
+
+    @Test
+    void dbDrivenAuthAccountsTrendsAdaptersAndScoreHistory() throws Exception {
+        // 验证角色切换账号全部来自数据库 sys_user_account
+        mockMvc.perform(get("/api/auth/accounts"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(5)))
+                .andExpect(jsonPath("$.data[0].role").value("HQ_ADMIN"));
+
+        // 验证 7 日趋势由数据库聚合生成
+        mockMvc.perform(get("/api/dashboard/overview"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.trend7Days", hasSize(7)))
+                .andExpect(jsonPath("$.data.trend7Days[6].date").isNotEmpty());
+
+        // 验证地方适配器与资格/住院查询源自数据库
+        mockMvc.perform(get("/api/gateway/adapters"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(2)));
+
+        mockMvc.perform(post("/api/gateway/adapter/wuhan/qualify")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customerId\":\"CU001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.eligible").value(true))
+                .andExpect(jsonPath("$.data.customerName").value("王秀兰"));
+
+        // 验证长护师 6 维评分重算基于 DB 且留痕写入 staff_score_history
+        mockMvc.perform(post("/api/staff/ST001/recalc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ratingLevel").isNotEmpty());
+
+        mockMvc.perform(get("/api/staff/ST001/score-history"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(greaterThanOrEqualTo(2))));
+    }
+
+    @Test
+    void p02_fullPersistenceWorkflowsAndNotificationSummary() throws Exception {
+        // 1. 地方目录映射 (须校验 nationalCode 在国标 36 项中存在)
+        mockMvc.perform(get("/api/catalog/mappings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(greaterThanOrEqualTo(2))));
+
+        mockMvc.perform(post("/api/catalog/mappings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cityCode\":\"510100\",\"cityName\":\"成都市\",\"legacyCode\":\"CD-101\",\"legacyName\":\"老年温水擦浴\",\"nationalCode\":\"01.02.008\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.nationalCode").value("01.02.008"));
+
+        mockMvc.perform(post("/api/catalog/mappings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"cityCode\":\"510100\",\"cityName\":\"成都市\",\"legacyCode\":\"CD-BAD\",\"legacyName\":\"非法项\",\"nationalCode\":\"NON-EXIST-999\"}"))
+                .andExpect(status().isBadRequest());
+
+        // 2. 长护师定级规则 DB 持久化 + 全员评分历史查询
+        mockMvc.perform(get("/api/staff/level-rules"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].id").value("SLR-001"));
+
+        mockMvc.perform(post("/api/staff/level-rules")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":\"SLR-001\",\"cityCode\":\"420100\",\"ruleName\":\"标准6维加权定级规则V2\",\"dutyWeight\":0.30,\"evalWeight\":0.20,\"satisfactionWeight\":0.15,\"complaintWeight\":0.15,\"certTrainWeight\":0.10,\"volumeWeight\":0.10,\"thresholdA\":92.00,\"thresholdB\":82.00,\"thresholdC\":70.00,\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.ruleName").value("标准6维加权定级规则V2"));
+
+        mockMvc.perform(get("/api/staff/score-history"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", not(empty())));
+
+        // 3. 分润账单生成 + 转清分指令 + 日终对账 + 差异申诉闭环
+        mockMvc.perform(post("/api/commissions/bills/generate"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/commissions/bills"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", not(empty())));
+
+        mockMvc.perform(post("/api/commissions/bills/CBILL-001/to-clearing"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("GENERATED"));
+
+        mockMvc.perform(post("/api/reconciliation/run"))
+                .andExpect(status().isOk());
+
+        // 4. 抽检抽样 + 审计CSV导出 + FREEZE_CHANNEL 冻结高风险渠道物料
+        mockMvc.perform(post("/api/qc/sample")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"count\":1}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/qc/report/export"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", containsString("text/csv")))
+                .andExpect(content().string(containsString("类别,编号,目标/工单,详情/得分,结论/状态")));
+
+        mockMvc.perform(post("/api/dashboard/alerts/AL001/dispatch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskType\":\"FREEZE_CHANNEL\",\"handlerName\":\"风控专员\",\"targetMaterialId\":\"MAT-001\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("DISPATCHED"));
+
+        mockMvc.perform(get("/api/promo/funnel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.byChannel", not(empty())))
+                .andExpect(jsonPath("$.data.materials[?(@.materialId=='MAT-001')].status", hasItem("FROZEN")));
+
+        // 5. 异常台账 + 跟进扫描 + 实时通知摘要
+        mockMvc.perform(post("/api/exceptions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"exceptionType\":\"服务超时\",\"workOrderId\":\"W001\",\"reporterName\":\"调度员\",\"customerName\":\"王秀兰\",\"detail\":\"测试用例超时异常\",\"measure\":\"改派备班\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("OPEN"));
+
+        mockMvc.perform(post("/api/follow-ups/scan"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/follow-ups"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(greaterThanOrEqualTo(2))));
+
+        mockMvc.perform(get("/api/notifications/summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").isNumber());
     }
 }

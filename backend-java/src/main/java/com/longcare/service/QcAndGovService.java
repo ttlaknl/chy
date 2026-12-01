@@ -20,6 +20,7 @@ public class QcAndGovService {
     private final GovExportBatchRepository govBatchRepo;
     private final WorkOrderRepository workOrderRepo;
     private final StaffAndCertService staffService;
+    private final PromoAndLeadService promoService;
     private final AuditService auditService;
     private final GmCryptoService gmCryptoService;
     private final ObjectMapper objectMapper;
@@ -30,6 +31,7 @@ public class QcAndGovService {
                            GovExportBatchRepository govBatchRepo,
                            WorkOrderRepository workOrderRepo,
                            StaffAndCertService staffService,
+                           PromoAndLeadService promoService,
                            AuditService auditService,
                            GmCryptoService gmCryptoService,
                            ObjectMapper objectMapper) {
@@ -39,6 +41,7 @@ public class QcAndGovService {
         this.govBatchRepo = govBatchRepo;
         this.workOrderRepo = workOrderRepo;
         this.staffService = staffService;
+        this.promoService = promoService;
         this.auditService = auditService;
         this.gmCryptoService = gmCryptoService;
         this.objectMapper = objectMapper;
@@ -84,7 +87,7 @@ public class QcAndGovService {
         }
 
         if (req.getStaffId() != null) {
-            staffService.applyEvaluationAndRecalculate(req.getStaffId(), saved, 92.0, 90.0);
+            staffService.recalculateFromDb(req.getStaffId(), saved);
         }
         return saved;
     }
@@ -93,25 +96,66 @@ public class QcAndGovService {
         return alertRepo.findByTenantIdOrderByCreatedAtDesc(TenantContext.get().tenantId());
     }
 
-    public QcAlert dispatchAlert(String alertId, String taskType, String handlerName) {
+    @Transactional
+    public List<QcAlert> sampleWorkOrders(int count) {
+        String tenantId = TenantContext.get().tenantId();
+        List<WorkOrder> orders = workOrderRepo.findByTenantId(tenantId);
+        List<QcAlert> sampled = new ArrayList<>();
+        int limit = Math.min(Math.max(1, count), orders.size());
+        for (int i = 0; i < limit; i++) {
+            WorkOrder wo = orders.get(i);
+            QcAlert al = new QcAlert();
+            al.setId("AL-SMP-" + UUID.randomUUID().toString().substring(0, 5).toUpperCase());
+            al.setTenantId(tenantId);
+            al.setAlertType("质控抽检复核");
+            al.setTargetRef(wo.getOrderNo() + " · " + wo.getCustomerName());
+            al.setSource("内部质控抽检");
+            al.setStatus("OPEN");
+            sampled.add(alertRepo.save(al));
+        }
+        return sampled;
+    }
+
+    @Transactional
+    public QcAlert dispatchAlert(String alertId, String taskType, String handlerName, String targetMaterialId) {
         QcAlert alert = alertRepo.findById(alertId)
                 .orElseThrow(() -> new BusinessException("NOT_FOUND", "预警记录不存在"));
-        alert.setDispatchedTaskType(taskType == null ? "INVESTIGATE" : taskType);
+        String type = taskType == null ? "INVESTIGATE" : taskType;
+        alert.setDispatchedTaskType(type);
         alert.setHandlerName(handlerName == null ? "质控专员" : handlerName);
         alert.setStatus("DISPATCHED");
+        if ("FREEZE_CHANNEL".equalsIgnoreCase(type) && targetMaterialId != null && !targetMaterialId.isBlank()) {
+            promoService.freezeMaterial(targetMaterialId);
+        }
         QcAlert saved = alertRepo.save(alert);
         auditService.log(alert.getTenantId(), TenantContext.get().userId(),
                 "QC_ALERT", "DISPATCH", "Dispatched alert " + alertId + " as " + saved.getDispatchedTaskType(), "SUCCESS");
         return saved;
     }
 
+    public String exportAuditReportCsv() {
+        String tenantId = TenantContext.get().tenantId();
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("类别,编号,目标/工单,详情/得分,结论/状态\n");
+        for (QualityEvaluation e : evalRepo.findByTenantId(tenantId)) {
+            sb.append(String.format("质量评价,%s,%s,A:%s%% B:%s%% C:%s%% Veto:%s,%s\n",
+                    e.getId(), e.getWorkOrderId(), e.getCatAScore(), e.getCatBScore(), e.getCatCScore(), e.getVetoHit(), e.getResult()));
+        }
+        for (QcAlert a : alertRepo.findByTenantIdOrderByCreatedAtDesc(tenantId)) {
+            sb.append(String.format("质控预警,%s,%s,%s,%s\n",
+                    a.getId(), a.getTargetRef().replace(",", " "), a.getAlertType(), a.getStatus()));
+        }
+        for (GovExportBatch g : govBatchRepo.findByTenantIdOrderByExportedAtDesc(tenantId)) {
+            sb.append(String.format("IF-08输出,%s,%s,记录数:%d,%s\n",
+                    g.getBatchNo(), g.getReceiver(), g.getRecordCount(), g.getStatus()));
+        }
+        return sb.toString();
+    }
+
     public List<GovExportBatch> listGovBatches() {
         return govBatchRepo.findByTenantIdOrderByExportedAtDesc(TenantContext.get().tenantId());
     }
 
-    /**
-     * IF-08 G端单向数据输出 (AC-16)：仅执行字段级授权过滤与脱敏导出，严禁开放任何政府端逆向写入操作接口。
-     */
     @Transactional
     public GovExportBatch exportGovUnidirectional(String receiver, List<String> authorizedFields) {
         String tenantId = TenantContext.get().tenantId();

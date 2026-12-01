@@ -1,10 +1,7 @@
 package com.longcare.controller;
 
 import com.longcare.common.ApiResponse;
-import com.longcare.domain.CatalogItem;
-import com.longcare.domain.CityPolicy;
-import com.longcare.domain.Staff;
-import com.longcare.domain.StaffCertification;
+import com.longcare.domain.*;
 import com.longcare.service.CatalogAndPolicyService;
 import com.longcare.service.StaffAndCertService;
 import org.springframework.web.bind.annotation.*;
@@ -40,6 +37,16 @@ public class CatalogPolicyStaffController {
         return ApiResponse.ok(catalogPolicyService.updateCatalogPrice(id, body.get("referencePrice")));
     }
 
+    @GetMapping("/catalog/mappings")
+    public ApiResponse<List<CatalogMapping>> listMappings() {
+        return ApiResponse.ok(catalogPolicyService.listMappings());
+    }
+
+    @PostMapping("/catalog/mappings")
+    public ApiResponse<CatalogMapping> createMapping(@RequestBody CatalogMapping req) {
+        return ApiResponse.ok(catalogPolicyService.createMapping(req));
+    }
+
     @GetMapping("/policies")
     public ApiResponse<List<CityPolicy>> listPolicies() {
         return ApiResponse.ok(catalogPolicyService.listPolicies());
@@ -47,6 +54,12 @@ public class CatalogPolicyStaffController {
 
     @PostMapping("/policies")
     public ApiResponse<CityPolicy> savePolicy(@RequestBody CityPolicy policy) {
+        return ApiResponse.ok(catalogPolicyService.savePolicy(policy));
+    }
+
+    @PutMapping("/policies/{id}")
+    public ApiResponse<CityPolicy> updatePolicy(@PathVariable String id, @RequestBody CityPolicy policy) {
+        policy.setId(id);
         return ApiResponse.ok(catalogPolicyService.savePolicy(policy));
     }
 
@@ -69,7 +82,27 @@ public class CatalogPolicyStaffController {
 
     @PostMapping("/staff/{id}/recalc")
     public ApiResponse<Staff> recalcStaff(@PathVariable String id) {
-        return ApiResponse.ok(staffCertService.applyEvaluationAndRecalculate(id, null, 94.0, 92.0));
+        return ApiResponse.ok(staffCertService.recalculateFromDb(id, null));
+    }
+
+    @GetMapping("/staff/{id}/score-history")
+    public ApiResponse<List<StaffScoreHistory>> scoreHistory(@PathVariable String id) {
+        return ApiResponse.ok(staffCertService.listScoreHistory(id));
+    }
+
+    @GetMapping("/staff/score-history")
+    public ApiResponse<List<StaffScoreHistory>> allScoreHistory() {
+        return ApiResponse.ok(staffCertService.listAllScoreHistory());
+    }
+
+    @GetMapping("/staff/level-rules")
+    public ApiResponse<List<StaffLevelRule>> listLevelRules() {
+        return ApiResponse.ok(staffCertService.listLevelRules());
+    }
+
+    @PostMapping("/staff/level-rules")
+    public ApiResponse<StaffLevelRule> saveLevelRule(@RequestBody StaffLevelRule rule) {
+        return ApiResponse.ok(staffCertService.saveLevelRule(rule));
     }
 
     @GetMapping("/certifications")

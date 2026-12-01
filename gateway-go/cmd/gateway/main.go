@@ -20,7 +20,7 @@ func buildRouter(backendURL, frontendBaseURL string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	sl := shortlink.NewHandler(frontendBaseURL, backendURL)
 	tel := telemetry.NewHandler()
-	reg := adapter.NewRegistry()
+	reg := adapter.NewRegistry(backendURL)
 
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

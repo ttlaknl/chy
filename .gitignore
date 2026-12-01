@@ -22,8 +22,11 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# Logs & Env
+# Logs & Env & Local DB Data
 *.log
 .env
 .env.*
 !.env.example
+backend-java/data/
+*.mv.db
+*.trace.db

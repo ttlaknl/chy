@@ -5,9 +5,13 @@ import com.longcare.domain.*;
 import com.longcare.service.QcAndGovService;
 import com.longcare.service.SelfPayAndInpatientService;
 import com.longcare.service.SettlementAndFinanceService;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 
@@ -52,6 +56,21 @@ public class QcSettlementAndInpatientController {
         return ApiResponse.ok(qcGovService.listAlerts());
     }
 
+    @PostMapping("/qc/sample")
+    public ApiResponse<List<QcAlert>> sampleWorkOrders(@RequestBody(required = false) Map<String, Integer> body) {
+        int count = body == null || body.get("count") == null ? 2 : body.get("count");
+        return ApiResponse.ok(qcGovService.sampleWorkOrders(count));
+    }
+
+    @GetMapping("/qc/report/export")
+    public ResponseEntity<byte[]> exportAuditReport() {
+        String csv = qcGovService.exportAuditReportCsv();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"qc_audit_report.csv\"")
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(csv.getBytes(StandardCharsets.UTF_8));
+    }
+
     @GetMapping("/gov-export/batches")
     public ApiResponse<List<GovExportBatch>> listGovBatches() {
         return ApiResponse.ok(qcGovService.listGovBatches());
@@ -65,7 +84,7 @@ public class QcSettlementAndInpatientController {
         return ApiResponse.ok(qcGovService.exportGovUnidirectional(receiver, fields));
     }
 
-    // 物理双账套与过渡期清分
+    // 物理双账套、日终对账与过渡期清分
     @GetMapping("/settlements/medicare")
     public ApiResponse<List<MedicareSettlement>> listMedicare() {
         return ApiResponse.ok(financeService.listMedicareSettlements());
@@ -93,6 +112,11 @@ public class QcSettlementAndInpatientController {
         return ApiResponse.ok(financeService.createCommercialSettlement(month, ids));
     }
 
+    @PostMapping("/reconciliation/run")
+    public ApiResponse<List<ReconciliationDispute>> runReconciliation() {
+        return ApiResponse.ok(financeService.runDailyReconciliation());
+    }
+
     @GetMapping("/disputes")
     public ApiResponse<List<ReconciliationDispute>> listDisputes() {
         return ApiResponse.ok(financeService.listDisputes());
@@ -103,6 +127,17 @@ public class QcSettlementAndInpatientController {
         return ApiResponse.ok(financeService.createDispute(req));
     }
 
+    @PostMapping("/disputes/{id}/appeal")
+    public ApiResponse<ReconciliationDispute> appealDispute(@PathVariable String id,
+                                                            @RequestBody(required = false) Map<String, String> body) {
+        return ApiResponse.ok(financeService.appealDispute(id, body == null ? null : body.get("reason")));
+    }
+
+    @PostMapping("/disputes/{id}/close")
+    public ApiResponse<ReconciliationDispute> closeDispute(@PathVariable String id) {
+        return ApiResponse.ok(financeService.closeDispute(id));
+    }
+
     @GetMapping("/commissions/rules")
     public ApiResponse<List<CommissionRule>> listCommissionRules() {
         return ApiResponse.ok(financeService.listCommissionRules());
@@ -111,6 +146,21 @@ public class QcSettlementAndInpatientController {
     @PostMapping("/commissions/rules")
     public ApiResponse<CommissionRule> createCommissionRule(@RequestBody CommissionRule req) {
         return ApiResponse.ok(financeService.createCommissionRule(req));
+    }
+
+    @GetMapping("/commissions/bills")
+    public ApiResponse<List<CommissionBill>> listCommissionBills() {
+        return ApiResponse.ok(financeService.listCommissionBills());
+    }
+
+    @PostMapping("/commissions/bills/generate")
+    public ApiResponse<List<CommissionBill>> generateCommissionBills(@RequestBody(required = false) Map<String, String> body) {
+        return ApiResponse.ok(financeService.generateCommissionBills(body == null ? null : body.get("billingMonth")));
+    }
+
+    @PostMapping("/commissions/bills/{id}/to-clearing")
+    public ApiResponse<ClearingInstruction> convertBillToClearing(@PathVariable String id) {
+        return ApiResponse.ok(financeService.convertBillToClearing(id));
     }
 
     @GetMapping("/clearing/instructions")

@@ -1,7 +1,6 @@
 package com.longcare.service;
 
 import com.longcare.common.BusinessException;
-import com.longcare.common.GmCryptoService;
 import com.longcare.common.TenantContext;
 import com.longcare.domain.*;
 import com.longcare.repository.*;
@@ -19,20 +18,20 @@ public class SelfPayAndInpatientService {
     private final AccompanyOrderRepository accompanyRepo;
     private final BedsideHandoverRepository handoverRepo;
     private final LeadRecordRepository leadRepo;
-    private final GmCryptoService gmCryptoService;
+    private final CareReceiverRepository customerRepo;
     private final AuditService auditService;
 
     public SelfPayAndInpatientService(SelfPayItemRepository selfPayRepo,
                                       AccompanyOrderRepository accompanyRepo,
                                       BedsideHandoverRepository handoverRepo,
                                       LeadRecordRepository leadRepo,
-                                      GmCryptoService gmCryptoService,
+                                      CareReceiverRepository customerRepo,
                                       AuditService auditService) {
         this.selfPayRepo = selfPayRepo;
         this.accompanyRepo = accompanyRepo;
         this.handoverRepo = handoverRepo;
         this.leadRepo = leadRepo;
-        this.gmCryptoService = gmCryptoService;
+        this.customerRepo = customerRepo;
         this.auditService = auditService;
     }
 
@@ -47,7 +46,8 @@ public class SelfPayAndInpatientService {
     }
 
     public List<SelfPayItem> getPublicPriceList(String siteCode) {
-        return selfPayRepo.findByTenantId("T001").stream()
+        String tenantId = TenantContext.get().tenantId();
+        return selfPayRepo.findByTenantId(tenantId).stream()
                 .filter(i -> "ACTIVE".equalsIgnoreCase(i.getStatus()))
                 .filter(i -> "HQ".equalsIgnoreCase(i.getScope())
                         || (siteCode != null && siteCode.equalsIgnoreCase(i.getSiteCode())))
@@ -69,7 +69,7 @@ public class SelfPayAndInpatientService {
         if (req.getPrice() != null && req.getMaxPrice() != null && req.getPrice().compareTo(req.getMaxPrice()) > 0) {
             throw new BusinessException("PRICE_OUT_OF_BOUNDS", "价格突破允许上限");
         }
-        String siteCode = "HQ".equals(scope) ? "HQ" : (req.getSiteCode() == null ? "ST01" : req.getSiteCode().toUpperCase());
+        String siteCode = "HQ".equals(scope) ? "HQ" : (req.getSiteCode() == null ? ctx.siteId() : req.getSiteCode().toUpperCase());
         String suffix = String.valueOf(System.currentTimeMillis() % 10000);
         String code = "HQ".equals(scope) ? "HQ-" + suffix : "SITE-" + siteCode + "-" + suffix;
 
@@ -104,9 +104,9 @@ public class SelfPayAndInpatientService {
         if (req.getId() == null) req.setId("AC-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
         req.setTenantId(TenantContext.get().tenantId());
         if (req.getOrgId() == null) req.setOrgId(TenantContext.get().orgId());
-        if (req.getSiteId() == null) req.setSiteId("SITE-01");
+        if (req.getSiteId() == null) req.setSiteId(TenantContext.get().siteId());
         if (req.getOrderNo() == null) req.setOrderNo(("PRE_ACCOMPANY".equals(req.getOrderType()) ? "AC-" : "IP-") + System.currentTimeMillis() % 100000);
-        req.setFundingType("COMMERCIAL"); // 强制商业账，严禁进入医保结算
+        req.setFundingType("COMMERCIAL");
         return accompanyRepo.save(req);
     }
 
@@ -161,14 +161,22 @@ public class SelfPayAndInpatientService {
             if (!Boolean.TRUE.equals(order.getConversionTriggered())
                     && order.getExpectedDischargeDate() != null
                     && !order.getExpectedDischargeDate().isAfter(threshold)) {
+                CareReceiver customer = customerRepo.findById(order.getCustomerId())
+                        .orElseThrow(() -> new BusinessException("CUSTOMER_NOT_FOUND",
+                                "院中订单关联客户档案不存在：" + order.getCustomerId()));
+                if (customer.getPhoneEncrypted() == null || customer.getPhoneEncrypted().isBlank()) {
+                    throw new BusinessException("CUSTOMER_PHONE_MISSING",
+                            "客户档案缺少加密联系电话，无法自动生成转化线索：" + customer.getId());
+                }
+
                 LeadRecord lead = new LeadRecord();
                 lead.setId("L-IP-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
                 lead.setTenantId(tenantId);
                 lead.setOrgId(order.getOrgId());
                 lead.setSiteId(order.getSiteId());
-                lead.setName(order.getCustomerName());
-                lead.setPhoneEncrypted(gmCryptoService.sm4Encrypt("13800138000"));
-                lead.setPhoneMasked("138****8000");
+                lead.setName(customer.getName());
+                lead.setPhoneEncrypted(customer.getPhoneEncrypted());
+                lead.setPhoneMasked(customer.getPhoneMasked());
                 lead.setSourceType("INPATIENT_CONVERSION");
                 lead.setTouchType("INPATIENT_FOLLOWUP");
                 lead.setCommissionEligible(false);

@@ -123,10 +123,10 @@ public class ClinicalAndWorkOrderController {
 
     @PostMapping("/work-orders/{id}/check-in")
     public ApiResponse<WorkOrder> checkIn(@PathVariable String id, @RequestBody Map<String, Object> body) {
-        Double lat = body.get("lat") == null ? 30.553 : ((Number) body.get("lat")).doubleValue();
-        Double lng = body.get("lng") == null ? 114.219 : ((Number) body.get("lng")).doubleValue();
+        Double lat = body.get("lat") == null ? null : ((Number) body.get("lat")).doubleValue();
+        Double lng = body.get("lng") == null ? null : ((Number) body.get("lng")).doubleValue();
         String watermarkHash = (String) body.get("watermarkPhotoHash");
-        Long mono = body.get("monotonicClockMs") == null ? 1000L : ((Number) body.get("monotonicClockMs")).longValue();
+        Long mono = body.get("monotonicClockMs") == null ? null : ((Number) body.get("monotonicClockMs")).longValue();
         return ApiResponse.ok(workOrderService.checkIn(id, lat, lng, watermarkHash, mono));
     }
 
@@ -135,7 +135,7 @@ public class ClinicalAndWorkOrderController {
         String sop = (String) body.get("sopCompletedJson");
         String vitals = (String) body.get("vitalsJson");
         String watermark = (String) body.get("watermarkPhotoHash");
-        Integer dur = body.get("durationMinutes") == null ? 35 : ((Number) body.get("durationMinutes")).intValue();
+        Integer dur = body.get("durationMinutes") == null ? null : ((Number) body.get("durationMinutes")).intValue();
         return ApiResponse.ok(workOrderService.checkOut(id, sop, vitals, watermark, dur));
     }
 

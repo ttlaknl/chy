@@ -3,8 +3,10 @@ package com.longcare.service;
 import com.longcare.common.BusinessException;
 import com.longcare.common.TenantContext;
 import com.longcare.domain.CatalogItem;
+import com.longcare.domain.CatalogMapping;
 import com.longcare.domain.CityPolicy;
 import com.longcare.repository.CatalogItemRepository;
+import com.longcare.repository.CatalogMappingRepository;
 import com.longcare.repository.CityPolicyRepository;
 import org.springframework.stereotype.Service;
 
@@ -17,13 +19,16 @@ public class CatalogAndPolicyService {
     private static final Set<String> PROHIBITED_NON_STANDARD_NAMES = Set.of("鼻饲护理", "静脉输液", "肌肉注射");
 
     private final CatalogItemRepository catalogRepo;
+    private final CatalogMappingRepository mappingRepo;
     private final CityPolicyRepository policyRepo;
     private final AuditService auditService;
 
     public CatalogAndPolicyService(CatalogItemRepository catalogRepo,
+                                   CatalogMappingRepository mappingRepo,
                                    CityPolicyRepository policyRepo,
                                    AuditService auditService) {
         this.catalogRepo = catalogRepo;
+        this.mappingRepo = mappingRepo;
         this.policyRepo = policyRepo;
         this.auditService = auditService;
     }
@@ -57,20 +62,28 @@ public class CatalogAndPolicyService {
         return saved;
     }
 
+    public List<CatalogMapping> listMappings() {
+        return mappingRepo.findByTenantId(TenantContext.get().tenantId());
+    }
+
+    public CatalogMapping createMapping(CatalogMapping req) {
+        CatalogItem target = catalogRepo.findByCode(req.getNationalCode())
+                .orElseThrow(() -> new BusinessException("INVALID_NATIONAL_CODE",
+                        "映射失败：目标国家36项标准编码不存在：" + req.getNationalCode()));
+        if (req.getId() == null) req.setId("MAP-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase());
+        req.setTenantId(TenantContext.get().tenantId());
+        req.setNationalName(target.getName());
+        return mappingRepo.save(req);
+    }
+
     public List<CityPolicy> listPolicies() {
         return policyRepo.findByTenantId(TenantContext.get().tenantId());
     }
 
     public CityPolicy getActivePolicy(String tenantId) {
         return policyRepo.findFirstByTenantIdAndStatusOrderByIdAsc(tenantId, "ACTIVE")
-                .orElseGet(() -> {
-                    CityPolicy fallback = new CityPolicy();
-                    fallback.setId("P001");
-                    fallback.setTenantId(tenantId);
-                    fallback.setCityCode("420100");
-                    fallback.setCityName("武汉市");
-                    return fallback;
-                });
+                .orElseThrow(() -> new BusinessException("CITY_POLICY_NOT_FOUND",
+                        "未在数据库中配置有效的统筹区规则（city_policy），请先完成规则配置"));
     }
 
     public CityPolicy savePolicy(CityPolicy req) {

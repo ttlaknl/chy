@@ -6,8 +6,11 @@
         <p class="page-desc">总部 HQ- 全租户统一不可改价 · 分站 SITE- 本站可见受价格上下限校验 · 自动生成 H5 价目表二维码（AC-20）</p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-primary" @click="showCreate = true">新增自费项目</button>
-        <router-link to="/public/prices/ST01" class="btn btn-soft">打开晴川站公开H5价目表 →</router-link>
+        <select v-model="selectedSiteCode" style="border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fff">
+          <option v-for="s in siteOrgs" :key="s.orgCode" :value="s.orgCode">{{ s.name }} ({{ s.orgCode }})</option>
+        </select>
+        <button class="btn btn-primary" @click="openCreate">新增自费项目</button>
+        <router-link v-if="selectedSiteCode" :to="'/public/prices/' + selectedSiteCode" class="btn btn-soft">打开公开H5价目表 →</router-link>
       </div>
     </div>
 
@@ -34,12 +37,12 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" v-if="selectedSiteCode">
         <div class="card-head"><div class="card-title"><svg class="icon"><use href="#i-print" /></svg>线下张贴价格公示二维码</div></div>
         <div class="card-body" style="text-align: center">
-          <QrCodeSvg value="/public/prices/ST01" :size="150" />
-          <div class="hint" style="margin-top: 10px">晴川一站点公开价目表（含总部 HQ- 与本站 SITE-ST01- 项目）</div>
-          <router-link to="/public/prices/ST01" class="btn btn-primary btn-sm" style="margin-top: 10px">预览线上H5价目表</router-link>
+          <QrCodeSvg :value="'/public/prices/' + selectedSiteCode" :size="150" />
+          <div class="hint" style="margin-top: 10px">站点 {{ selectedSiteCode }} 公开价目表（含总部 HQ- 与本站项目）</div>
+          <router-link :to="'/public/prices/' + selectedSiteCode" class="btn btn-primary btn-sm" style="margin-top: 10px">预览线上H5价目表</router-link>
         </div>
       </section>
     </div>
@@ -48,15 +51,20 @@
       <div class="modal">
         <h3 class="modal-title">新增自费增值服务项目</h3>
         <div class="form-grid">
-          <div class="field"><label>项目名称</label><input v-model="form.name" placeholder="例如：夜间陪护专享" /></div>
+          <div class="field"><label>项目名称</label><input v-model="form.name" /></div>
           <div class="field">
             <label>管理层级</label>
             <select v-model="form.scope">
-              <option value="SITE">SITE（分站自建 SITE-ST01-）</option>
-              <option value="HQ">HQ（总部统一 HQ-）</option>
+              <option value="SITE">SITE（分站自建）</option>
+              <option value="HQ">HQ（总部统一）</option>
             </select>
           </div>
-          <div class="field"><label>站点编码</label><input v-model="form.siteCode" /></div>
+          <div class="field">
+            <label>所属站点</label>
+            <select v-model="form.siteCode">
+              <option v-for="s in siteOrgs" :key="s.orgCode" :value="s.orgCode">{{ s.name }} ({{ s.orgCode }})</option>
+            </select>
+          </div>
           <div class="field"><label>价格（元）</label><input v-model.number="form.price" type="number" /></div>
           <div class="field"><label>允许下限</label><input v-model.number="form.minPrice" type="number" /></div>
           <div class="field"><label>允许上限</label><input v-model.number="form.maxPrice" type="number" /></div>
@@ -71,17 +79,35 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { apiRequest } from '../api/client'
 import QrCodeSvg from '../components/QrCodeSvg.vue'
 import { showToast } from '../stores/toast'
 
 const items = ref<any[]>([])
+const tenants = ref<any[]>([])
+const selectedSiteCode = ref('')
 const showCreate = ref(false)
-const form = ref({ name: '', scope: 'SITE', siteCode: 'ST01', price: 150, minPrice: 100, maxPrice: 300, category: '生活增值' })
+const form = ref({ name: '', scope: 'SITE', siteCode: '', price: 150, minPrice: 100, maxPrice: 300, category: '生活增值' })
+
+const siteOrgs = computed(() => tenants.value.filter((t) => t.orgLevel === 'SITE'))
 
 async function loadItems() {
-  items.value = await apiRequest('/api/self-pay/items')
+  const [sp, ts] = await Promise.all([
+    apiRequest<any[]>('/api/self-pay/items'),
+    apiRequest<any[]>('/api/tenants'),
+  ])
+  items.value = sp
+  tenants.value = ts
+  const sites = ts.filter((t) => t.orgLevel === 'SITE')
+  if (sites.length && !selectedSiteCode.value) {
+    selectedSiteCode.value = sites[0].orgCode
+  }
+}
+
+function openCreate() {
+  form.value.siteCode = selectedSiteCode.value
+  showCreate.value = true
 }
 
 async function createItem() {
