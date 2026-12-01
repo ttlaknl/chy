@@ -1,0 +1,29 @@
+# Build outputs
+target/
+dist/
+build/
+out/
+*.jar
+*.war
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Node / pnpm
+node_modules/
+.pnpm-store/
+*.local
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Logs & Env
+*.log
+.env
+.env.*
+!.env.example

@@ -1,0 +1,53 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: longcare-backend
+  profiles:
+    active: dev
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+
+longcare:
+  xinchuang:
+    db-vendor: ${LONGCARE_DB_VENDOR:H2_PG}
+  crypto:
+    sm4-hex-key: ${LONGCARE_SM4_KEY:0123456789abcdeffedcba9876543210}
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+  datasource:
+    url: jdbc:h2:mem:longcare;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/longcare}
+    username: ${SPRING_DATASOURCE_USERNAME:longcare}
+    password: ${SPRING_DATASOURCE_PASSWORD:longcare_dev_password}
+    # 信创适配说明：切换达梦/人大金仓/openGauss 时仅调整驱动与方言，业务代码零改动
+    # DM8: jdbc:dm://host:5236/LONGCARE | dm.jdbc.driver.DmDriver | org.hibernate.dialect.DmDialect
+    # KingbaseES: jdbc:kingbase8://host:54321/longcare | com.kingbase8.Driver | org.hibernate.dialect.PostgreSQLDialect
+    # openGauss: jdbc:opengauss://host:5432/longcare | org.opengauss.Driver | org.hibernate.dialect.PostgreSQLDialect
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false

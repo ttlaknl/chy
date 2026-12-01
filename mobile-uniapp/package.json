@@ -1,0 +1,13 @@
+{
+  "name": "longcare-mobile-uniapp",
+  "version": "1.2.0",
+  "description": "长护云枢 · 多端统一应用 (uni-app Vue 3: 微信小程序/支付宝小程序/H5/Android/iOS)",
+  "scripts": {
+    "dev:h5": "uni",
+    "build:mp-weixin": "uni build -p mp-weixin",
+    "build:h5": "uni build -p h5"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  }
+}

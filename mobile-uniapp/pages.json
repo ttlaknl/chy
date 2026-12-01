@@ -1,0 +1,12 @@
+{
+  "pages": [
+    {
+      "path": "src/pages/caregiver/index",
+      "style": { "navigationBarTitleText": "长护师工作台", "navigationBarBackgroundColor": "#10B981", "navigationBarTextStyle": "white" }
+    },
+    {
+      "path": "src/pages/family/index",
+      "style": { "navigationBarTitleText": "家属服务中心", "navigationBarBackgroundColor": "#14B8A6", "navigationBarTextStyle": "white" }
+    }
+  ]
+}

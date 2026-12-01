@@ -1,0 +1,17 @@
+{
+  "name": "长护云枢移动端",
+  "appid": "__UNI__LONGCARE_HUB",
+  "description": "支持长护师端与家属端，内置定位打卡、授时水印相机、弱网单调时钟SM3防篡改及渠道归因SDK",
+  "versionName": "1.2.0",
+  "versionCode": "120",
+  "mp-weixin": {
+    "appid": "",
+    "setting": { "urlCheck": false }
+  },
+  "mp-alipay": {
+    "enableAppxNg": true
+  },
+  "app-plus": {
+    "usingComponents": true
+  }
+}

@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: longcare-gateway-go
+  labels:
+    app: longcare-gateway-go
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: longcare-gateway-go
+  template:
+    metadata:
+      labels:
+        app: longcare-gateway-go
+    spec:
+      containers:
+        - name: gateway
+          image: longcare/gateway-go:1.2.0
+          ports:
+            - containerPort: 8090
+          env:
+            - name: GATEWAY_PORT
+              value: "8090"
+            - name: BACKEND_URL
+              value: "http://longcare-backend-java:8080"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8090
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "128Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: longcare-gateway-go-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: longcare-gateway-go
+  minReplicas: 2
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: longcare-backend-java
+  labels:
+    app: longcare-backend-java
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: longcare-backend-java
+  template:
+    metadata:
+      labels:
+        app: longcare-backend-java
+    spec:
+      containers:
+        - name: backend
+          image: longcare/backend-java:1.2.0
+          ports:
+            - containerPort: 8080
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: "prod"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: longcare-backend-java-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: longcare-backend-java
+  minReplicas: 2
+  maxReplicas: 16
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

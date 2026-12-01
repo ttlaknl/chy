@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: longcare-postgres
+    environment:
+      POSTGRES_DB: longcare
+      POSTGRES_USER: longcare
+      POSTGRES_PASSWORD: longcare_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - ../sql/V1__init_longcare_schema.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U longcare"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: longcare-redis
+    ports:
+      - "6379:6379"
+
+  minio:
+    image: minio/minio:latest
+    container_name: longcare-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: longcare_minio
+      MINIO_ROOT_PASSWORD: longcare_minio_secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  backend-java:
+    build:
+      context: ../backend-java
+    container_name: longcare-backend
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/longcare
+      SPRING_DATASOURCE_USERNAME: longcare
+      SPRING_DATASOURCE_PASSWORD: longcare_dev_password
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+  gateway-go:
+    build:
+      context: ../gateway-go
+    container_name: longcare-gateway
+    environment:
+      GATEWAY_PORT: "8090"
+      BACKEND_URL: http://backend-java:8080
+      FRONTEND_BASE_URL: http://localhost:5173
+    depends_on:
+      - backend-java
+    ports:
+      - "8090:8090"
